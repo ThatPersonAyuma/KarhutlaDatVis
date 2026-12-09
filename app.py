@@ -624,44 +624,43 @@ slide_aktif = st.radio(
     options=[
         "Slide 1: Overview, Confidence & Tren Waktu",
         "Slide 2: Analisis Spasial, Cuaca & Korelasi Prediktif",
-        "Slide 3: Prakiraan Titik Panas per Grid & Simulasi Prediksi (XGBoost)"
+        "Slide 3: Prakiraan Grid, Eksplorasi & Simulasi Prediksi (XGBoost)"
     ],
     horizontal=True,
     label_visibility="collapsed"
 )
 
-if not slide_aktif.startswith("Slide 3"):
-    tahun_tersedia = sorted(
-        set(df_raw["tahun"].dropna().unique()).union(set(df_cuaca_raw["tahun"].dropna().unique()))
-    )
-    with st.container(border=True):
-        col_filter_label, col_filter_slider = st.columns([1.2, 3.8], vertical_alignment="center")
-        with col_filter_label:
-            st.markdown('<div class="section-header" style="text-align:left;margin-bottom:0;">Filter Tahun Global</div>', unsafe_allow_html=True)
-        with col_filter_slider:
-            if len(tahun_tersedia) > 1:
-                rentang_tahun = st.select_slider(
-                    "Pilih Rentang Tahun Global",
-                    options=tahun_tersedia,
-                    value=(min(tahun_tersedia), max(tahun_tersedia)),
-                    label_visibility="collapsed"
-                )
-                tahun_min, tahun_max = rentang_tahun[0], rentang_tahun[1]
-            elif len(tahun_tersedia) == 1:
-                tahun_min = tahun_max = tahun_tersedia[0]
-                st.markdown(f"<div style='font-weight:700;'>Tahun Aktif: {tahun_min}</div>", unsafe_allow_html=True)
-            else:
-                tahun_min = tahun_max = None
-                st.markdown("<div style='font-weight:700;'>Tahun tidak tersedia</div>", unsafe_allow_html=True)
+tahun_tersedia = sorted(
+    set(df_raw["tahun"].dropna().unique()).union(set(df_cuaca_raw["tahun"].dropna().unique()))
+)
+with st.container(border=True):
+    col_filter_label, col_filter_slider = st.columns([1.2, 3.8], vertical_alignment="center")
+    with col_filter_label:
+        st.markdown('<div class="section-header" style="text-align:left;margin-bottom:0;">Filter Tahun Global</div>', unsafe_allow_html=True)
+    with col_filter_slider:
+        if len(tahun_tersedia) > 1:
+            rentang_tahun = st.select_slider(
+                "Pilih Rentang Tahun Global",
+                options=tahun_tersedia,
+                value=(min(tahun_tersedia), max(tahun_tersedia)),
+                label_visibility="collapsed"
+            )
+            tahun_min, tahun_max = rentang_tahun[0], rentang_tahun[1]
+        elif len(tahun_tersedia) == 1:
+            tahun_min = tahun_max = tahun_tersedia[0]
+            st.markdown(f"<div style='font-weight:700;'>Tahun Aktif: {tahun_min}</div>", unsafe_allow_html=True)
+        else:
+            tahun_min = tahun_max = None
+            st.markdown("<div style='font-weight:700;'>Tahun tidak tersedia</div>", unsafe_allow_html=True)
 
-    if tahun_min is not None and tahun_max is not None:
-        df_year = df_raw[(df_raw["tahun"] >= tahun_min) & (df_raw["tahun"] <= tahun_max)].copy()
-        df_cuaca_year = df_cuaca_raw[(df_cuaca_raw["tahun"] >= tahun_min) & (df_cuaca_raw["tahun"] <= tahun_max)].copy()
-    else:
-        df_year = df_raw.copy()
-        df_cuaca_year = df_cuaca_raw.copy()
+if tahun_min is not None and tahun_max is not None:
+    df_year = df_raw[(df_raw["tahun"] >= tahun_min) & (df_raw["tahun"] <= tahun_max)].copy()
+    df_cuaca_year = df_cuaca_raw[(df_cuaca_raw["tahun"] >= tahun_min) & (df_cuaca_raw["tahun"] <= tahun_max)].copy()
+else:
+    df_year = df_raw.copy()
+    df_cuaca_year = df_cuaca_raw.copy()
 
-    GLOBAL_MAX_CONF = int(df_year.groupby("Confidence").size().max()) if not df_year.empty else 10
+GLOBAL_MAX_CONF = int(df_year.groupby("Confidence").size().max()) if not df_year.empty else 10
 
 
 # ---------------------------------------------------------
@@ -1580,7 +1579,7 @@ def render_d3_rain_analysis(scatter_json, prob_json, x_label, x_unit):
 
 
 def render_d3_peta_prioritas(prioritas_json: str, konteks_json: str, tinggi: int = 400) -> None:
-    """Peta sebar lon/lat bergaya app_streamlit.py."""
+    """Peta sebar lon/lat bergaya app_streamlit_2.py: grid lain abu-abu, grid prioritas berukuran & berwarna menurut prakiraan."""
     html_code = f"""
     <!DOCTYPE html>
     <html>
@@ -1682,7 +1681,7 @@ def render_d3_peta_prioritas(prioritas_json: str, konteks_json: str, tinggi: int
 
 
 # =========================================================
-# 7. HALAMAN 1 (SLIDE 1): OVERVIEW, CONFIDENCE & TREN WAKTU
+# 7. HALAMAN 1 (SLIDE 1): OVERVIEW, CONFIDENCE & TREN WAKTU (TIDAK DIUBAH)
 # =========================================================
 if slide_aktif.startswith("Slide 1"):
     df_filtered = df_year.copy()
@@ -1800,7 +1799,7 @@ if slide_aktif.startswith("Slide 1"):
 
 
 # =========================================================
-# 8. HALAMAN 2 (SLIDE 2): SPASIAL, RADAR, KORELASI 1 KOLOM & HUJAN
+# 8. HALAMAN 2 (SLIDE 2): SPASIAL, RADAR, KORELASI 1 KOLOM & HUJAN (TIDAK DIUBAH)
 # =========================================================
 elif slide_aktif.startswith("Slide 2"):
     s2_top_kiri, s2_top_tengah, s2_top_kanan = st.columns([1.25, 1.35, 1.25], gap="medium")
@@ -2025,7 +2024,7 @@ elif slide_aktif.startswith("Slide 2"):
 
 
 # =========================================================
-# 9. HALAMAN 3 (SLIDE 3): TAMPILAN LAMA app_streamlit.py + SIMULASI PREDIKSI
+# 9. HALAMAN 3 (SLIDE 3): GABUNGAN PRAKIRAAN GRID (app_streamlit_2.py), EKSPLORASI & SIMULASI
 # =========================================================
 else:
     try:
@@ -2035,10 +2034,38 @@ else:
         st.stop()
 
     # -----------------------------------------------------
-    # BAGIAN A: TAMPILAN UTAMA PRAKIRAAN TITIK PANAS PER GRID (app_streamlit.py)
+    # BAGIAN A: RINGKASAN EKSPLORASI DATA HISTORIS (TERPENGARUH FILTER TAHUN GLOBAL)
+    # -----------------------------------------------------
+    with st.container(border=True, key="kartu_eksplorasi_konteks"):
+        st.markdown(
+            f'<div class="section-header">Konteks Eksplorasi Data Historis ({tahun_min}–{tahun_max})</div>',
+            unsafe_allow_html=True
+        )
+        eks_c1, eks_c2, eks_c3, eks_c4 = st.columns(4, gap="medium")
+        tot_hs_s3 = format_angka(len(df_year)) if not df_year.empty else "0"
+        prov_top_s3 = df_year["provinsi"].value_counts().idxmax() if not df_year.empty else "-"
+        hujan_avg_s3 = (
+            f"{df_cuaca_year['hujan_mm_hari'].mean():.1f} mm/hr"
+            if (not df_cuaca_year.empty and "hujan_mm_hari" in df_cuaca_year.columns) else "-"
+        )
+        rh_avg_s3 = (
+            f"{df_cuaca_year['rh'].mean():.1f}%"
+            if (not df_cuaca_year.empty and "rh" in df_cuaca_year.columns) else "-"
+        )
+        with eks_c1:
+            st.markdown(pil_kpi("Total Hotspot Terfilter", tot_hs_s3, f"Rentang {tahun_min}–{tahun_max}"), unsafe_allow_html=True)
+        with eks_c2:
+            st.markdown(pil_kpi("Provinsi Dominan", prov_top_s3, "Frekuensi tertinggi"), unsafe_allow_html=True)
+        with eks_c3:
+            st.markdown(pil_kpi("Rata-rata Curah Hujan", hujan_avg_s3, "Agregat nasional"), unsafe_allow_html=True)
+        with eks_c4:
+            st.markdown(pil_kpi("Rata-rata Kelembaban", rh_avg_s3, "RH nasional"), unsafe_allow_html=True)
+
+    # -----------------------------------------------------
+    # BAGIAN B: PRAKIRAAN TITIK PANAS PER GRID (TAMPILAN ASLI app_streamlit_2.py)
     # -----------------------------------------------------
     st.markdown("""
-    <div class="dashboard-header-box" style="margin-top: 0.25rem;">
+    <div class="dashboard-header-box" style="margin-top: 0.5rem;">
         <div class="main-dashboard-title" style="font-size: 1.35rem;">Prakiraan Titik Panas per Grid</div>
         <div class="main-dashboard-subtitle">Urutan grid prioritas patroli minggu depan. Angka prakiraan bukan jumlah pasti.</div>
     </div>
@@ -2122,6 +2149,13 @@ else:
             st.error(f"Data tidak bisa diprakirakan: {e}")
 
     if data_siap_inferensi and not hasil.empty:
+        # Hubungkan hasil prakiraan ke Filter Tahun Global bila rentang tahun mencakup tanggal target
+        if "target_week_start" in hasil.columns and tahun_min is not None and tahun_max is not None:
+            tahun_target_series = pd.to_datetime(hasil["target_week_start"], errors="coerce").dt.year
+            hasil_terfilter = hasil[(tahun_target_series >= tahun_min) & (tahun_target_series <= tahun_max)]
+            if not hasil_terfilter.empty:
+                hasil = hasil_terfilter.reset_index(drop=True)
+
         minggu_target = (
             sorted(pd.to_datetime(hasil["target_week_start"]).dt.date.unique())
             if "target_week_start" in hasil else []
@@ -2138,12 +2172,19 @@ else:
             minggu_target = [pilih]
 
         tabel = hasil.copy()
-        if "POWER_Grid_ID" in tabel:
+        if "POWER_Grid_ID" in tabel.columns:
             lat_lon = tabel["POWER_Grid_ID"].map(koordinat)
             tabel["lintang"] = [p[0] for p in lat_lon]
             tabel["bujur"] = [p[1] for p in lat_lon]
         else:
-            tabel["lintang"] = tabel["bujur"] = float("nan")
+            tabel["lintang"] = float("nan")
+            tabel["bujur"] = float("nan")
+
+        # Tambahkan fallback dari kolom fitur grid_latitude & grid_longitude
+        if "grid_latitude" in tabel.columns:
+            tabel["lintang"] = tabel["lintang"].fillna(pd.to_numeric(tabel["grid_latitude"], errors="coerce"))
+        if "grid_longitude" in tabel.columns:
+            tabel["bujur"] = tabel["bujur"].fillna(pd.to_numeric(tabel["grid_longitude"], errors="coerce"))
         tabel["lokasi"] = [format_lokasi(a, b) for a, b in zip(tabel["lintang"], tabel["bujur"])]
         atas = tabel.nsmallest(top_n, "peringkat_prioritas")
         ada_aktual = "aktual_titik_panas" in hasil
@@ -2243,7 +2284,7 @@ else:
             )
 
     # -----------------------------------------------------
-    # BAGIAN B: FITUR SIMULASI PREDIKSI INTERAKTIF (XGBOOST)
+    # BAGIAN C: SIMULASI PREDIKSI INTERAKTIF (SKENARIO GRID TUNGGAL)
     # -----------------------------------------------------
     st.markdown("<div style='height: 14px;'></div>", unsafe_allow_html=True)
     st.markdown("""
@@ -2281,6 +2322,15 @@ else:
             "grid_latitude": -2.25,
             "grid_longitude": 113.8,
         }
+
+    # Sesuaikan baseline kelembaban & koordinat rata-rata dengan Filter Tahun Global
+    if not df_year.empty:
+        if df_year["Latitude"].notna().any():
+            baseline_vals["grid_latitude"] = float(df_year["Latitude"].median())
+        if df_year["Longitude"].notna().any():
+            baseline_vals["grid_longitude"] = float(df_year["Longitude"].median())
+    if not df_cuaca_year.empty and "rh" in df_cuaca_year.columns and df_cuaca_year["rh"].notna().any():
+        baseline_vals["humidity_mean_week"] = float(df_cuaca_year["rh"].median())
 
     sim_kiri, sim_kanan = st.columns([2.25, 1.15], gap="medium")
 
