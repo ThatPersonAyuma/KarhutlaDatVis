@@ -171,7 +171,7 @@ FITUR = [
 ]
 TARGET = "target_hotspot_next_week"
 FITUR_HITUNGAN = ["hotspot_count_week", "hotspot_lag_1w", "hotspot_lag_2w", "hotspot_lag_4w"]
-KOLOM_IDENTITAS = ["POWER_Grid_ID", "week_start", "target_week_start"]
+KOLOM_IDENTITAS = ["POWER_Grid_ID", "week_start", "target_week_start", "grid_latitude", "grid_longitude"]
 MINGGU_PER_TAHUN = 52.1775
 
 KOLOM_CUACA_HARIAN = [
@@ -1579,7 +1579,7 @@ def render_d3_rain_analysis(scatter_json, prob_json, x_label, x_unit):
 
 
 def render_d3_peta_prioritas(prioritas_json: str, konteks_json: str, tinggi: int = 400) -> None:
-    """Peta sebar lon/lat bergaya app_streamlit_2.py: grid lain abu-abu, grid prioritas berukuran & berwarna menurut prakiraan."""
+    """Peta sebar lon/lat dengan latar peta Indonesia, grid konteks abu-abu, dan titik prioritas."""
     html_code = f"""
     <!DOCTYPE html>
     <html>
@@ -1587,7 +1587,7 @@ def render_d3_peta_prioritas(prioritas_json: str, konteks_json: str, tinggi: int
         <script src="https://d3js.org/d3.v7.min.js"></script>
         <style>
             html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; font-family: sans-serif; background: transparent; overflow: hidden; }}
-            #map-box {{ width: 100%; height: {tinggi}px; }}
+            #map-box {{ width: 100%; height: {tinggi}px; border-radius: 8px; overflow: hidden; }}
             .tooltip {{
                 position: absolute; background: rgba(44,44,44,0.95); color: #fff;
                 padding: 7px 10px; border-radius: 6px; font-size: 11px; line-height: 1.45;
@@ -1596,57 +1596,118 @@ def render_d3_peta_prioritas(prioritas_json: str, konteks_json: str, tinggi: int
         </style>
     </head>
     <body>
-        <div id="map-box" role="img" aria-label="Peta lokasi grid prioritas. Rincian tiap grid ada di tabel Grid Prioritas."></div>
+        <div id="map-box" role="img" aria-label="Peta lokasi grid prioritas."></div>
         <div class="tooltip" id="tooltip"></div>
         <script>
             const prioritas = {prioritas_json};
             const konteks = {konteks_json};
             const fmt = v => Math.round(v).toLocaleString("id-ID");
 
-            function draw() {{
+            let indonesiaGeoPromise = d3.json("https://raw.githubusercontent.com/superpikar/indonesia-geojson/master/indonesia-province-simple.json")
+                .catch(() => null);
+
+            async function draw() {{
                 const container = document.getElementById("map-box");
                 const width = Math.max(container.getBoundingClientRect().width, 280);
                 const height = {tinggi};
                 const margin = {{top: 34, right: 15, bottom: 25, left: 42}};
 
+                const geoData = await indonesiaGeoPromise;
+
                 d3.select("#map-box").selectAll("*").remove();
                 const svg = d3.select("#map-box").append("svg").attr("width", width).attr("height", height);
                 const tooltip = d3.select("#tooltip");
 
+                // Latar laut lembut
+                svg.append("rect")
+                    .attr("x", margin.left)
+                    .attr("y", margin.top)
+                    .attr("width", width - margin.left - margin.right)
+                    .attr("height", height - margin.top - margin.bottom)
+                    .attr("fill", "#E8F1F5")
+                    .attr("rx", 6);
+
                 const semua = konteks.concat(prioritas);
-                if (semua.length === 0) return;
+                const lonMin = semua.length ? Math.min(94.5, d3.min(semua, d => d.lon) - 1.0) : 94.5;
+                const lonMax = semua.length ? Math.max(141.5, d3.max(semua, d => d.lon) + 1.0) : 141.5;
+                const latMin = semua.length ? Math.min(-11.2, d3.min(semua, d => d.lat) - 1.0) : -11.2;
+                const latMax = semua.length ? Math.max(6.2, d3.max(semua, d => d.lat) + 1.0) : 6.2;
 
-                const x = d3.scaleLinear().domain([d3.min(semua, d => d.lon) - 1.5, d3.max(semua, d => d.lon) + 1.5])
-                    .range([margin.left, width - margin.right]);
-                const y = d3.scaleLinear().domain([d3.min(semua, d => d.lat) - 1.2, d3.max(semua, d => d.lat) + 1.2])
-                    .range([height - margin.bottom, margin.top]);
+                const x = d3.scaleLinear().domain([lonMin, lonMax]).range([margin.left, width - margin.right]);
+                const y = d3.scaleLinear().domain([latMin, latMax]).range([height - margin.bottom, margin.top]);
 
+                // Clip path agar peta tidak keluar dari area plot
+                svg.append("defs").append("clipPath").attr("id", "clip-map")
+                    .append("rect")
+                    .attr("x", margin.left).attr("y", margin.top)
+                    .attr("width", width - margin.left - margin.right)
+                    .attr("height", height - margin.top - margin.bottom);
+
+                const mapArea = svg.append("g").attr("clip-path", "url(#clip-map)");
+
+                // Render batas daratan Indonesia menggunakan proyeksi linear yang selaras dengan sumbu x & y
+                const linearTransform = d3.geoTransform({{
+                    point: function(lon, lat) {{
+                        this.stream.point(x(lon), y(lat));
+                    }}
+                }});
+                const pathGen = d3.geoPath().projection(linearTransform);
+
+                if (geoData && geoData.features) {{
+                    mapArea.selectAll("path")
+                        .data(geoData.features)
+                        .enter().append("path")
+                        .attr("d", pathGen)
+                        .attr("fill", "#EFE6D8")
+                        .attr("stroke", "#9C9283")
+                        .attr("stroke-width", 0.75);
+                }} else {{
+                    const islandLabels = [
+                        {{ name: "SUMATERA", lon: 101.5, lat: -0.5 }},
+                        {{ name: "KALIMANTAN", lon: 114.0, lat: -0.5 }},
+                        {{ name: "JAWA", lon: 110.0, lat: -7.3 }},
+                        {{ name: "SULAWESI", lon: 121.0, lat: -2.0 }},
+                        {{ name: "PAPUA", lon: 138.0, lat: -4.5 }}
+                    ];
+                    mapArea.selectAll("text")
+                        .data(islandLabels).enter().append("text")
+                        .attr("x", d => x(d.lon))
+                        .attr("y", d => y(d.lat))
+                        .attr("text-anchor", "middle")
+                        .style("font-size", "9.5px").style("font-weight", "700").style("fill", "#8E9AA0")
+                        .text(d => d.name);
+                }}
+
+                // Gridlines & Sumbu
                 svg.append("g").attr("transform", `translate(${{margin.left}},0)`)
                     .call(d3.axisLeft(y).ticks(5).tickSize(-(width - margin.left - margin.right))
                         .tickFormat(d => d < 0 ? `${{-d}}°LS` : (d > 0 ? `${{d}}°LU` : "0°")))
-                    .call(g => g.selectAll("line").attr("stroke", "{WARNA['grid']}").attr("stroke-dasharray", "3,3"))
+                    .call(g => g.selectAll("line").attr("stroke", "#CBD8DF").attr("stroke-dasharray", "3,3"))
                     .selectAll("text").style("font-size", "9.5px").style("fill", "#666");
                 svg.append("g").attr("transform", `translate(0,${{height - margin.bottom}})`)
                     .call(d3.axisBottom(x).ticks(6).tickFormat(d => d.toFixed(0) + "°BT"))
                     .selectAll("text").style("font-size", "9.5px").style("fill", "#666");
                 svg.selectAll(".domain").attr("stroke", "#CCC");
 
-                svg.append("g").selectAll("circle").data(konteks).enter().append("circle")
-                    .attr("cx", d => x(d.lon)).attr("cy", d => y(d.lat)).attr("r", 1.8)
-                    .attr("fill", "{WARNA['konteks']}");
+                // Titik konteks (grid lain)
+                mapArea.append("g").selectAll("circle").data(konteks).enter().append("circle")
+                    .attr("cx", d => x(d.lon)).attr("cy", d => y(d.lat)).attr("r", 2.2)
+                    .attr("fill", "#9E9589").attr("opacity", 0.65);
 
-                const maks = d3.max(prioritas, d => d.prakiraan) || 1;
-                const r = d3.scaleSqrt().domain([0, maks]).range([3.5, 15]);
+                if (prioritas.length === 0) return;
+
+                const maks = Math.max(d3.max(prioritas, d => d.prakiraan) || 1, 1);
+                const r = d3.scaleSqrt().domain([0, maks]).range([4.5, 16]);
                 const warna = d3.scaleLinear().domain([0, maks]).range(["{WARNA['rendah']}", "{WARNA['tinggi']}"]);
 
-                svg.append("g").selectAll("circle")
+                mapArea.append("g").selectAll("circle")
                     .data(prioritas.slice().sort((a, b) => b.prakiraan - a.prakiraan))
                     .enter().append("circle")
                     .attr("cx", d => x(d.lon)).attr("cy", d => y(d.lat)).attr("r", d => r(d.prakiraan))
                     .attr("fill", d => warna(d.prakiraan)).attr("fill-opacity", 0.9)
-                    .attr("stroke", "{WARNA['garis']}").attr("stroke-width", 0.8)
+                    .attr("stroke", "{WARNA['garis']}").attr("stroke-width", 1.0)
                     .on("mouseover", function(event, d) {{
-                        d3.select(this).attr("stroke-width", 2);
+                        d3.select(this).attr("stroke-width", 2.2);
                         const aktual = d.aktual === null ? "" : `<br/>Aktual: ${{fmt(d.aktual)}}`;
                         tooltip.style("opacity", 1)
                             .html(`<strong>Peringkat ${{d.peringkat}}</strong><br/>${{d.lokasi}}<br/>Prakiraan: ${{fmt(d.prakiraan)}}${{aktual}}<br/>Hujan 4 mgg: ${{fmt(d.hujan)}} mm`)
@@ -1654,10 +1715,11 @@ def render_d3_peta_prioritas(prioritas_json: str, konteks_json: str, tinggi: int
                             .style("top", Math.max(5, event.pageY - 60) + "px");
                     }})
                     .on("mouseout", function() {{
-                        d3.select(this).attr("stroke-width", 0.8);
+                        d3.select(this).attr("stroke-width", 1.0);
                         tooltip.style("opacity", 0);
                     }});
 
+                // Legenda
                 const legenda = svg.append("g").attr("transform", `translate(${{margin.left + 4}},14)`);
                 const contoh = [maks * 0.1, maks * 0.5, maks];
                 let posisi = 0;
@@ -1678,7 +1740,6 @@ def render_d3_peta_prioritas(prioritas_json: str, konteks_json: str, tinggi: int
     </html>
     """
     st.iframe(html_code, height=tinggi + 4, tab_index=-1)
-
 
 # =========================================================
 # 7. HALAMAN 1 (SLIDE 1): OVERVIEW, CONFIDENCE & TREN WAKTU (TIDAK DIUBAH)
@@ -2075,18 +2136,20 @@ else:
 
     with col_input:
         kartu_input = st.container(border=True, key="kartu_input")
+    SUMBER_OTOMATIS = "Data Historis Terfilter (Otomatis)"
+
     with kartu_input:
         st.markdown('<div class="section-header">Data Masukan</div>', unsafe_allow_html=True)
-        opsi_sumber = [SUMBER_FITUR, SUMBER_HARIAN]
+        opsi_sumber = [SUMBER_OTOMATIS, SUMBER_FITUR, SUMBER_HARIAN]
         if CONTOH_FITUR.exists():
-            opsi_sumber.insert(0, SUMBER_CONTOH)
+            opsi_sumber.insert(1, SUMBER_CONTOH)
         sumber = st.radio("Sumber data", opsi_sumber)
 
         berkas_fitur = None
         berkas_cuaca = None
         berkas_deteksi = None
         minggu_fitur = None
-
+    
         if sumber == SUMBER_FITUR:
             berkas_fitur = st.file_uploader("CSV fitur mingguan", type="csv")
             st.caption("Satu baris per grid per minggu, dengan 18 kolom fitur model.")
@@ -2111,7 +2174,47 @@ else:
     peringatan = []
 
     try:
-        if sumber == SUMBER_CONTOH:
+        if sumber == SUMBER_OTOMATIS:
+            if df_year.empty:
+                data_siap_inferensi = False
+                with kartu_peta:
+                    st.warning("Data historis kosong pada rentang tahun terpilih.")
+            else:
+                df_grid_auto = df_year.dropna(subset=["Latitude", "Longitude"]).copy()
+                df_grid_auto["grid_latitude"] = (df_grid_auto["Latitude"] * 2).round() / 2
+                df_grid_auto["grid_longitude"] = (df_grid_auto["Longitude"] * 2).round() / 2
+
+                agg_grid = (
+                    df_grid_auto.groupby(["grid_latitude", "grid_longitude"], as_index=False)
+                    .agg(
+                        hotspot_count_week=("Confidence", "size"),
+                        humidity_mean_week=("rh", "mean"),
+                        rainfall_sum_week=("hujan_mm_hari", lambda s: s.mean() * 7),
+                        rainfall_sum_4w_including_current=("rainfall_sum_4w_including_current", "mean"),
+                        humidity_mean_4w_including_current=("humidity_mean_4w_including_current", "mean"),
+                        target_week_sin=("target_week_sin", "mean"),
+                        target_week_cos=("target_week_cos", "mean"),
+                    )
+                    .fillna({
+                        "humidity_mean_week": 76.0,
+                        "rainfall_sum_week": 10.0,
+                        "rainfall_sum_4w_including_current": 45.0,
+                        "humidity_mean_4w_including_current": 76.5,
+                        "target_week_sin": -0.5,
+                        "target_week_cos": -0.5,
+                    })
+                )
+                agg_grid["temperature_mean_week"] = 32.5 - ((agg_grid["humidity_mean_week"].clip(30, 100) - 30) / 70.0) * 5.5
+                agg_grid["temperature_max_week"] = agg_grid["temperature_mean_week"] + 4.5
+                agg_grid["temperature_min_week"] = agg_grid["temperature_mean_week"] - 4.0
+                agg_grid["wind_speed_mean_week"] = 2.2
+                agg_grid["solar_radiation_mean_week"] = 18.5
+                agg_grid["hotspot_lag_1w"] = (agg_grid["hotspot_count_week"] * 0.85).round()
+                agg_grid["hotspot_lag_2w"] = (agg_grid["hotspot_count_week"] * 0.70).round()
+                agg_grid["hotspot_lag_4w"] = (agg_grid["hotspot_count_week"] * 0.55).round()
+
+                hasil, peringatan = jalankan(prakiraan_dari_fitur, model_titik_panas, agg_grid)
+        elif sumber == SUMBER_CONTOH:
             hasil, peringatan = jalankan(prakiraan_dari_fitur, model_titik_panas, baca_csv(CONTOH_FITUR))
         elif sumber == SUMBER_FITUR:
             if berkas_fitur is None:
