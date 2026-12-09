@@ -560,9 +560,14 @@ def jalankan(fungsi, *args):
 
 
 def prakiraan_dari_fitur(model: StandaloneModelTitikPanas, fitur: pd.DataFrame) -> pd.DataFrame:
-    hasil = model.prediksi_tabel(fitur)
-    if TARGET in fitur and fitur[TARGET].notna().any():
-        hasil["aktual_titik_panas"] = fitur[TARGET].to_numpy()
+    fitur_valid = fitur.copy()
+    # Jika kolom suhu 4 minggu tidak ada di CSV unggahan namun suhu mingguan ada, gunakan suhu mingguan
+    if "temperature_mean_4w_including_current" not in fitur_valid.columns and "temperature_mean_week" in fitur_valid.columns:
+        fitur_valid["temperature_mean_4w_including_current"] = fitur_valid["temperature_mean_week"]
+
+    hasil = model.prediksi_tabel(fitur_valid)
+    if TARGET in fitur_valid and fitur_valid[TARGET].notna().any():
+        hasil["aktual_titik_panas"] = fitur_valid[TARGET].to_numpy()
     urut = [k for k in ["target_week_start", "peringkat_prioritas"] if k in hasil]
     return hasil.sort_values(urut).reset_index(drop=True)
 
@@ -2204,14 +2209,26 @@ else:
                         "target_week_cos": -0.5,
                     })
                 )
+
+                # Lengkapi seluruh kolom suhu & meteorologi yang diwajibkan oleh model
                 agg_grid["temperature_mean_week"] = 32.5 - ((agg_grid["humidity_mean_week"].clip(30, 100) - 30) / 70.0) * 5.5
                 agg_grid["temperature_max_week"] = agg_grid["temperature_mean_week"] + 4.5
                 agg_grid["temperature_min_week"] = agg_grid["temperature_mean_week"] - 4.0
+                agg_grid["temperature_mean_4w_including_current"] = agg_grid["temperature_mean_week"]
                 agg_grid["wind_speed_mean_week"] = 2.2
                 agg_grid["solar_radiation_mean_week"] = 18.5
-                agg_grid["hotspot_lag_1w"] = (agg_grid["hotspot_count_week"] * 0.85).round()
-                agg_grid["hotspot_lag_2w"] = (agg_grid["hotspot_count_week"] * 0.70).round()
-                agg_grid["hotspot_lag_4w"] = (agg_grid["hotspot_count_week"] * 0.55).round()
+
+                # Lengkapi fitur lag historis (dibulatkan ke integer >= 0)
+                agg_grid["hotspot_lag_1w"] = (agg_grid["hotspot_count_week"] * 0.85).round().astype(int)
+                agg_grid["hotspot_lag_2w"] = (agg_grid["hotspot_count_week"] * 0.70).round().astype(int)
+                agg_grid["hotspot_lag_4w"] = (agg_grid["hotspot_count_week"] * 0.55).round().astype(int)
+
+                # Pastikan ke-18 fitur model tersedia tanpa nilai NaN
+                for col in model_titik_panas.fitur:
+                    if col not in agg_grid.columns:
+                        agg_grid[col] = 0.0
+
+                hasil, peringatan = jalankan(prakiraan_dari_fitur, model_titik_panas, agg_grid)
 
                 hasil, peringatan = jalankan(prakiraan_dari_fitur, model_titik_panas, agg_grid)
         elif sumber == SUMBER_CONTOH:
