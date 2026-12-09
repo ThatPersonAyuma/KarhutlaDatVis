@@ -1,85 +1,126 @@
+"""Aplikasi Streamlit Standalone: Dashboard Penyebaran & Prakiraan Hotspot Indonesia.
+
+Siap dideploy sebagai satu file tunggal (misalnya streamlit_app.py / app.py)
+tanpa bergantung pada modul paket eksternal. Menggunakan artefak:
+- models/xgb_titik_panas.json
+- models/model_card.json
+"""
+from __future__ import annotations
+
+import hashlib
+import html
 import json
+import re
+import warnings
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import streamlit as st
+import xgboost as xgb
 
 # ---------------------------------------------------------
 # 1. KONFIGURASI HALAMAN & STYLING CSS
 # ---------------------------------------------------------
 st.set_page_config(
-    page_title="Dashboard Penyebaran Hotspot Indonesia",
+    page_title="Dashboard Penyebaran & Prakiraan Hotspot Indonesia",
     layout="wide",
     initial_sidebar_state="collapsed"
 )
 
-st.markdown("""
+WARNA = {
+    "latar": "#FAF3EB",
+    "kartu": "#FFFDF9",
+    "garis": "#2C2C2C",
+    "teks": "#1E1E1E",
+    "redup": "#555555",
+    "grid": "#E5DFD7",
+    "konteks": "#D8D0C5",
+    "rendah": "#F4A261",
+    "sedang": "#E76F51",
+    "tinggi": "#B5171E",
+}
+
+st.markdown(f"""
 <style>
-    .block-container {
+    .block-container {{
         padding-top: 3.4rem !important;
         padding-bottom: 1.2rem;
         padding-left: 1.5rem;
         padding-right: 1.5rem;
-        background-color: #FAF3EB;
-    }
-    .stApp {
-        background-color: #FAF3EB;
-    }
-    .dashboard-header-box {
-        background-color: #FFFDF9;
-        border: 2px solid #2C2C2C;
+        background-color: {WARNA['latar']};
+    }}
+    .stApp {{
+        background-color: {WARNA['latar']};
+    }}
+    .dashboard-header-box {{
+        background-color: {WARNA['kartu']};
+        border: 2px solid {WARNA['garis']};
         border-radius: 14px;
         padding: 12px 20px;
         margin-bottom: 0.75rem;
         box-shadow: 2px 2px 0px rgba(44,44,44,0.1);
         text-align: center;
-    }
-    .main-dashboard-title {
+    }}
+    .main-dashboard-title {{
         font-size: 1.65rem;
         font-weight: 800;
-        color: #1E1E1E;
+        color: {WARNA['teks']};
         margin: 0;
         line-height: 1.25;
         letter-spacing: -0.3px;
-    }
-    .main-dashboard-subtitle {
+    }}
+    .main-dashboard-subtitle {{
         font-size: 0.85rem;
         font-weight: 500;
-        color: #555555;
+        color: {WARNA['redup']};
         margin-top: 3px;
-    }
-    [data-testid="stVerticalBlockBorderWrapper"] {
-        background-color: #FFFDF9;
-        border: 2px solid #2C2C2C !important;
+    }}
+    [data-testid="stVerticalBlockBorderWrapper"], div[class*="st-key-kartu"] {{
+        background-color: {WARNA['kartu']};
+        border: 2px solid {WARNA['garis']} !important;
         border-radius: 14px !important;
         padding: 12px 14px !important;
         box-shadow: 2px 2px 0px rgba(44,44,44,0.1);
-    }
-    .kpi-pill {
-        background-color: #FAF3EB;
-        border: 1.8px solid #2C2C2C;
+    }}
+    .kpi-pill {{
+        background-color: {WARNA['latar']};
+        border: 1.8px solid {WARNA['garis']};
         border-radius: 10px;
         padding: 9px 12px;
         margin-bottom: 10px;
         text-align: center;
-    }
-    .kpi-pill:last-child { margin-bottom: 0px; }
-    .kpi-title { font-size: 0.82rem; font-weight: 600; color: #555; margin-bottom: 2px; }
-    .kpi-value { font-size: 1.3rem; font-weight: 800; color: #1E1E1E; }
-    .section-header {
+    }}
+    .kpi-pill:last-child {{ margin-bottom: 0px; }}
+    .kpi-title {{ font-size: 0.82rem; font-weight: 600; color: {WARNA['redup']}; margin-bottom: 2px; }}
+    .kpi-value {{ font-size: 1.3rem; font-weight: 800; color: {WARNA['teks']}; }}
+    .kpi-note {{ font-size: 0.75rem; color: {WARNA['redup']}; margin-top: 2px; }}
+    .kpi-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding-bottom: 0.5rem; }}
+    .kpi-grid .kpi-pill {{ margin-bottom: 0; }}
+    .kpi-grid .kpi-wide {{ grid-column: 1 / -1; }}
+    .section-header {{
         font-size: 0.95rem;
         font-weight: 700;
-        color: #2C2C2C;
+        color: {WARNA['garis']};
         text-align: center;
         margin-bottom: 6px;
-    }
-    div[data-testid="stRadio"] > div {
+    }}
+    div[data-testid="stRadio"] > div {{
         justify-content: center;
-        background-color: #FFFDF9;
-        border: 2px solid #2C2C2C;
+        background-color: {WARNA['kartu']};
+        border: 2px solid {WARNA['garis']};
         border-radius: 12px;
         padding: 6px 14px;
         box-shadow: 2px 2px 0px rgba(44,44,44,0.1);
-    }
+    }}
+    .pred-result-box {{
+        background-color: {WARNA['latar']};
+        border: 2px solid {WARNA['garis']};
+        border-radius: 12px;
+        padding: 14px;
+        text-align: center;
+        margin-top: 8px;
+    }}
 </style>
 """, unsafe_allow_html=True)
 
@@ -88,14 +129,58 @@ st.markdown("""
 # ---------------------------------------------------------
 st.markdown("""
 <div class="dashboard-header-box">
-    <div class="main-dashboard-title">Dashboard Penyebaran Hotspot Indonesia</div>
-    <div class="main-dashboard-subtitle">Monitoring Sebaran Titik Panas, Analisis Spasial, Faktor Meteorologi, dan Korelasi Prediktif</div>
+    <div class="main-dashboard-title">Dashboard Penyebaran & Prakiraan Hotspot Indonesia</div>
+    <div class="main-dashboard-subtitle">Monitoring Sebaran Titik Panas, Analisis Spasial-Meteorologi, dan Prediksi Prioritas Patroli (XGBoost)</div>
 </div>
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# 3. PENGELOMPOKAN VARIABEL & LOAD DATASET
+# 3. KONTRAK SKEMA & ENGINE INFERENSI MANDIRI (STANDALONE)
 # ---------------------------------------------------------
+BASE_DIR = Path(__file__).resolve().parent
+FOLDER_MODEL = BASE_DIR / "models"
+PATH_MODEL = FOLDER_MODEL / "xgb_titik_panas.json"
+PATH_KARTU = FOLDER_MODEL / "model_card.json"
+CONTOH_FITUR = BASE_DIR / "data" / "sample" / "fitur_contoh_2025-09-15.csv"
+
+FITUR = [
+    "temperature_mean_week",
+    "temperature_max_week",
+    "temperature_min_week",
+    "humidity_mean_week",
+    "rainfall_sum_week",
+    "wind_speed_mean_week",
+    "solar_radiation_mean_week",
+    "hotspot_count_week",
+    "hotspot_lag_1w",
+    "hotspot_lag_2w",
+    "hotspot_lag_4w",
+    "rainfall_sum_4w_including_current",
+    "temperature_mean_4w_including_current",
+    "humidity_mean_4w_including_current",
+    "target_week_sin",
+    "target_week_cos",
+    "grid_latitude",
+    "grid_longitude",
+]
+TARGET = "target_hotspot_next_week"
+FITUR_HITUNGAN = ["hotspot_count_week", "hotspot_lag_1w", "hotspot_lag_2w", "hotspot_lag_4w"]
+KOLOM_IDENTITAS = ["POWER_Grid_ID", "week_start", "target_week_start"]
+MINGGU_PER_TAHUN = 52.1775
+
+KOLOM_CUACA_HARIAN = [
+    "POWER_Grid_ID", "POWER_Grid_Latitude", "POWER_Grid_Longitude", "NASA_Date_UTC",
+    "T2M", "T2M_MAX", "T2M_MIN", "RH2M", "PRECTOTCORR", "WS10M", "ALLSKY_SFC_SW_DWN",
+]
+KOLOM_DETEKSI = ["POWER_Grid_ID", "NASA_Date_UTC"]
+AMBANG_HUJAN_WASPADA_MM = 50.0
+
+SUMBER_CONTOH = "Contoh: minggu 15 September 2025"
+SUMBER_FITUR = "Unggah CSV fitur mingguan"
+SUMBER_HARIAN = "Unggah data harian NASA POWER + SiPongi"
+POLA_GRID = re.compile(r"LAT_([mp])(\d+)d(\d+)_LON_([mp])(\d+)d(\d+)")
+BULAN_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+
 PROVINCE_AREA = {
     "Riau": 87023, "Jambi": 50058, "Sumatera Selatan": 91592,
     "Kalimantan Barat": 147307, "Kalimantan Tengah": 153564,
@@ -127,9 +212,258 @@ FEATURE_GROUPS = {
     }
 }
 
+CONFIDENCE_COLORS = {
+    "Low": WARNA["rendah"],
+    "Medium": WARNA["sedang"],
+    "High": WARNA["tinggi"]
+}
+
+
+class PeringatanInput(UserWarning):
+    """Peringatan validasi input inferensi model."""
+
+
+def cari_periode_kosong(deteksi: pd.DataFrame, tgl_mulai: str, tgl_akhir: str, min_hari: int = 14) -> list[tuple[str, str]]:
+    """Mendeteksi rentang tanggal berturut-turut tanpa deteksi pada data."""
+    if deteksi.empty or "NASA_Date_UTC" not in deteksi.columns:
+        return [(tgl_mulai, tgl_akhir)]
+    tgl_ada = set(pd.to_datetime(deteksi["NASA_Date_UTC"], errors="coerce").dropna().dt.normalize())
+    semua_tgl = pd.date_range(pd.Timestamp(tgl_mulai).normalize(), pd.Timestamp(tgl_akhir).normalize(), freq="D")
+    kosong = []
+    awal_run = None
+    akhir_run = None
+    for d in semua_tgl:
+        if d not in tgl_ada:
+            if awal_run is None:
+                awal_run = d
+            akhir_run = d
+        else:
+            if awal_run is not None and (akhir_run - awal_run).days + 1 >= min_hari:
+                kosong.append((str(awal_run.date()), str(akhir_run.date())))
+            awal_run = akhir_run = None
+    if awal_run is not None and (akhir_run - awal_run).days + 1 >= min_hari:
+        kosong.append((str(awal_run.date()), str(akhir_run.date())))
+    return kosong
+
+
+def kena_periode_kosong(df_fitur: pd.DataFrame, periode_kosong: list[tuple[str, str]]) -> pd.Series:
+    """Menandai baris minggu yang bersinggungan dengan periode data kosong."""
+    if not periode_kosong or "week_start" not in df_fitur.columns:
+        return pd.Series(False, index=df_fitur.index)
+    ws = pd.to_datetime(df_fitur["week_start"], errors="coerce")
+    we = ws + pd.Timedelta(days=6)
+    mask = pd.Series(False, index=df_fitur.index)
+    for mulai_str, akhir_str in periode_kosong:
+        m = pd.Timestamp(mulai_str)
+        a = pd.Timestamp(akhir_str)
+        mask |= (ws <= a) & (we >= m)
+    return mask
+
+
+def bangun_fitur_mingguan(cuaca_harian: pd.DataFrame, deteksi: pd.DataFrame) -> pd.DataFrame:
+    """Membangun 18 fitur mingguan (Senin-Minggu) dari data harian NASA POWER dan SiPongi."""
+    hilang_c = [c for c in KOLOM_CUACA_HARIAN if c not in cuaca_harian.columns]
+    if hilang_c:
+        raise KeyError(f"Kolom cuaca harian tidak lengkap: {', '.join(hilang_c)}")
+    hilang_d = [c for c in KOLOM_DETEKSI if c not in deteksi.columns]
+    if hilang_d:
+        raise KeyError(f"Kolom deteksi tidak lengkap: {', '.join(hilang_d)}")
+
+    c = cuaca_harian.copy()
+    c["NASA_Date_UTC"] = pd.to_datetime(c["NASA_Date_UTC"], errors="coerce")
+    c = c.dropna(subset=["POWER_Grid_ID", "NASA_Date_UTC"])
+    c["week_start"] = c["NASA_Date_UTC"] - pd.to_timedelta(c["NASA_Date_UTC"].dt.weekday, unit="D")
+
+    for col in ["T2M", "T2M_MAX", "T2M_MIN", "RH2M", "PRECTOTCORR", "WS10M", "ALLSKY_SFC_SW_DWN",
+                "POWER_Grid_Latitude", "POWER_Grid_Longitude"]:
+        c[col] = pd.to_numeric(c[col], errors="coerce")
+
+    agg_c = (
+        c.groupby(["POWER_Grid_ID", "week_start"], as_index=False)
+        .agg(
+            n_hari=("NASA_Date_UTC", "nunique"),
+            grid_latitude=("POWER_Grid_Latitude", "first"),
+            grid_longitude=("POWER_Grid_Longitude", "first"),
+            temperature_mean_week=("T2M", "mean"),
+            temperature_max_week=("T2M_MAX", "max"),
+            temperature_min_week=("T2M_MIN", "min"),
+            humidity_mean_week=("RH2M", "mean"),
+            rainfall_sum_week=("PRECTOTCORR", "sum"),
+            wind_speed_mean_week=("WS10M", "mean"),
+            solar_radiation_mean_week=("ALLSKY_SFC_SW_DWN", "mean"),
+        )
+    )
+    # Hanya mempertahankan minggu lengkap (7 hari)
+    agg_c = agg_c[agg_c["n_hari"] == 7].drop(columns=["n_hari"])
+    if agg_c.empty:
+        return pd.DataFrame()
+
+    d = deteksi.copy()
+    d["NASA_Date_UTC"] = pd.to_datetime(d["NASA_Date_UTC"], errors="coerce")
+    d = d.dropna(subset=["POWER_Grid_ID", "NASA_Date_UTC"])
+    d["week_start"] = d["NASA_Date_UTC"] - pd.to_timedelta(d["NASA_Date_UTC"].dt.weekday, unit="D")
+    agg_d = d.groupby(["POWER_Grid_ID", "week_start"], as_index=False).size().rename(columns={"size": "hotspot_count_week"})
+
+    df = agg_c.merge(agg_d, on=["POWER_Grid_ID", "week_start"], how="left")
+    df["hotspot_count_week"] = df["hotspot_count_week"].fillna(0).astype(int)
+    df = df.sort_values(["POWER_Grid_ID", "week_start"]).reset_index(drop=True)
+
+    grp = df.groupby("POWER_Grid_ID", group_keys=False)
+    df["hotspot_lag_1w"] = grp["hotspot_count_week"].shift(1)
+    df["hotspot_lag_2w"] = grp["hotspot_count_week"].shift(2)
+    df["hotspot_lag_4w"] = grp["hotspot_count_week"].shift(4)
+
+    df["rainfall_sum_4w_including_current"] = grp["rainfall_sum_week"].transform(lambda s: s.rolling(4, min_periods=4).sum())
+    df["temperature_mean_4w_including_current"] = grp["temperature_mean_week"].transform(lambda s: s.rolling(4, min_periods=4).mean())
+    df["humidity_mean_4w_including_current"] = grp["humidity_mean_week"].transform(lambda s: s.rolling(4, min_periods=4).mean())
+
+    df["target_week_start"] = df["week_start"] + pd.Timedelta(days=7)
+    iso_week = df["target_week_start"].dt.isocalendar().week.astype(float)
+    df["target_week_sin"] = np.sin(2.0 * np.pi * iso_week / MINGGU_PER_TAHUN)
+    df["target_week_cos"] = np.cos(2.0 * np.pi * iso_week / MINGGU_PER_TAHUN)
+
+    # Target aktual minggu berikutnya jika tersedia dalam data
+    next_hs = df[["POWER_Grid_ID", "week_start", "hotspot_count_week"]].rename(
+        columns={"week_start": "target_week_start", "hotspot_count_week": TARGET}
+    )
+    df = df.merge(next_hs, on=["POWER_Grid_ID", "target_week_start"], how="left")
+
+    df = df.dropna(subset=FITUR).reset_index(drop=True)
+    for col in FITUR_HITUNGAN:
+        df[col] = df[col].round().astype(int)
+    return df
+
+
+class StandaloneModelTitikPanas:
+    """Wrapper mandiri untuk model XGBoost Titik Panas & model_card.json."""
+
+    def __init__(self, booster: xgb.Booster, kartu: dict):
+        self.booster = booster
+        self.kartu = kartu
+        self.fitur = list(kartu.get("fitur", FITUR))
+
+    @classmethod
+    def muat(cls, folder_model: Path = FOLDER_MODEL) -> "StandaloneModelTitikPanas":
+        path_model = folder_model / "xgb_titik_panas.json"
+        path_kartu = folder_model / "model_card.json"
+        if not path_model.exists():
+            raise FileNotFoundError(f"Berkas model tidak ditemukan: {path_model}")
+
+        kartu = {}
+        if path_kartu.exists():
+            with open(path_kartu, "r", encoding="utf-8") as f:
+                kartu = json.load(f)
+
+            # Verifikasi checksum SHA-256 bila tercatat pada model_card.json
+            sha_expected = kartu.get("artefak", {}).get("sha256")
+            if sha_expected:
+                sha_actual = hashlib.sha256(path_model.read_bytes()).hexdigest()
+                if sha_actual != sha_expected:
+                    warnings.warn(
+                        f"Checksum SHA-256 model berbeda dengan model_card.json ({sha_actual[:12]} != {sha_expected[:12]}).",
+                        PeringatanInput,
+                    )
+
+        booster = xgb.Booster()
+        booster.load_model(str(path_model))
+        return cls(booster=booster, kartu=kartu)
+
+    def prediksi(self, df_fitur: pd.DataFrame) -> np.ndarray:
+        hilang = [c for c in self.fitur if c not in df_fitur.columns]
+        if hilang:
+            raise KeyError(f"Kolom fitur berikut tidak ditemukan: {', '.join(hilang)}")
+
+        X = df_fitur[self.fitur].apply(pd.to_numeric, errors="coerce")
+        if X.isna().any().any():
+            kol_na = X.columns[X.isna().any()].tolist()
+            raise ValueError(f"Terdapat nilai kosong/non-numerik pada kolom fitur: {', '.join(kol_na)}")
+
+        for col in FITUR_HITUNGAN:
+            if col in X.columns and (X[col] < 0).any():
+                raise ValueError(f"Fitur hitungan '{col}' tidak boleh bernilai negatif.")
+
+        dmat = xgb.DMatrix(X, feature_names=self.fitur)
+        raw_pred = np.asarray(self.booster.predict(dmat), dtype=float)
+
+        # Cek transformasi target pada model_card.json (misalnya log1p)
+        transformasi = str(self.kartu.get("target", {}).get("transformasi", "")).lower()
+        if "log1p" in transformasi:
+            raw_pred = np.expm1(np.maximum(0.0, raw_pred))
+
+        return np.maximum(0.0, raw_pred)
+
+    def prediksi_tabel(self, df_fitur: pd.DataFrame) -> pd.DataFrame:
+        pred = self.prediksi(df_fitur)
+        hasil = pd.DataFrame(index=df_fitur.index)
+        for col in KOLOM_IDENTITAS:
+            if col in df_fitur.columns:
+                hasil[col] = df_fitur[col].values
+
+        hasil["prediksi_titik_panas"] = pred
+        hujan_4w = pd.to_numeric(df_fitur["rainfall_sum_4w_including_current"], errors="coerce")
+        hasil["hujan_4mgg_mm"] = hujan_4w.values
+        hasil["grid_waspada_hujan"] = (hujan_4w <= AMBANG_HUJAN_WASPADA_MM).values
+
+        # Cek periode kosong yang tercatat pada model_card.json
+        periode_kosong_kartu = self.kartu.get("data", {}).get("periode_kosong", [])
+        hasil["data_tidak_lengkap"] = kena_periode_kosong(df_fitur, periode_kosong_kartu).values
+
+        # Peringkat prioritas per minggu target (atau seluruh tabel jika target_week_start tidak ada)
+        if "target_week_start" in hasil.columns:
+            hasil["peringkat_prioritas"] = (
+                hasil.groupby("target_week_start")["prediksi_titik_panas"]
+                .rank(ascending=False, method="first")
+                .astype(int)
+            )
+        else:
+            hasil["peringkat_prioritas"] = (
+                hasil["prediksi_titik_panas"].rank(ascending=False, method="first").astype(int)
+            )
+        return hasil
+
+
+def prakiraan_dari_harian(
+    model: StandaloneModelTitikPanas,
+    cuaca_harian: pd.DataFrame,
+    deteksi: pd.DataFrame,
+    minggu_fitur: str | None = None
+) -> pd.DataFrame:
+    """Bangun fitur dari data harian lalu prakirakan minggu setelah minggu fitur terpilih."""
+    fitur = bangun_fitur_mingguan(cuaca_harian, deteksi)
+    if fitur.empty:
+        raise ValueError("Tidak ada minggu fitur yang lengkap. Butuh minimal 5 minggu data harian berturut-turut.")
+    minggu = pd.Timestamp(minggu_fitur) if minggu_fitur else fitur["week_start"].max()
+    if minggu.weekday() != 0:
+        raise ValueError(f"Minggu fitur harus hari Senin, bukan {minggu.date()} ({minggu.day_name()}).")
+    pilih = fitur[fitur["week_start"].eq(minggu)].reset_index(drop=True)
+    if pilih.empty:
+        tersedia = fitur["week_start"].drop_duplicates().sort_values()
+        raise ValueError(
+            f"Minggu fitur {minggu.date()} tidak tersedia. Rentang: {tersedia.min().date()} s.d. {tersedia.max().date()}"
+        )
+
+    hasil = model.prediksi_tabel(pilih)
+    tanggal_det = pd.to_datetime(deteksi["NASA_Date_UTC"], errors="coerce").dropna()
+    baru = (
+        cari_periode_kosong(
+            deteksi,
+            str(pd.to_datetime(cuaca_harian["NASA_Date_UTC"]).min().date()),
+            str(tanggal_det.max().date())
+        )
+        if len(tanggal_det) else []
+    )
+    hasil["data_tidak_lengkap"] |= kena_periode_kosong(pilih, baru)
+    if TARGET in pilih and pilih[TARGET].notna().any():
+        hasil["aktual_titik_panas"] = pilih[TARGET].values
+    return hasil.sort_values("peringkat_prioritas").reset_index(drop=True)
+
+
+# ---------------------------------------------------------
+# 4. CACHED LOADERS & HELPER FUNCTIONS
+# ---------------------------------------------------------
 @st.cache_data
 def load_data():
-    df = pd.read_csv("data/processed/titik_panas_ringkas.csv")
+    df = pd.read_csv(BASE_DIR / "data" / "processed" / "titik_panas_ringkas.csv")
     df["Tanggal"] = pd.to_datetime(df["Tanggal"], format="%Y-%m-%d", errors="coerce")
     df = df.dropna(subset=["Tanggal"])
 
@@ -163,7 +497,7 @@ def load_data():
     if "luas_km2" not in df.columns:
         df["luas_km2"] = df["provinsi"].map(lambda p: PROVINCE_AREA.get(p, 55000))
 
-    df_cuaca = pd.read_csv("data/processed/cuaca_bulanan_nasional.csv")
+    df_cuaca = pd.read_csv(BASE_DIR / "data" / "processed" / "cuaca_bulanan_nasional.csv")
     df_cuaca["periode_dt"] = pd.to_datetime(df_cuaca["periode"], errors="coerce")
     df_cuaca = df_cuaca.dropna(subset=["periode_dt"]).sort_values("periode_dt").reset_index(drop=True)
     df_cuaca["periode_str"] = df_cuaca["periode_dt"].dt.strftime("%Y-%m-%d")
@@ -195,67 +529,144 @@ def load_data():
         "target_week_sin", "target_week_cos"
     ]
     df = df.merge(df_cuaca[cuaca_cols], on="periode_str", how="left")
-
     return df, df_cuaca
+
+
+@st.cache_resource
+def muat_model_standalone() -> StandaloneModelTitikPanas:
+    return StandaloneModelTitikPanas.muat(FOLDER_MODEL)
+
+
+@st.cache_data
+def baca_csv(sumber) -> pd.DataFrame:
+    return pd.read_csv(sumber)
+
+
+def koordinat(grid_id: str) -> tuple[float, float]:
+    m = POLA_GRID.fullmatch(str(grid_id))
+    if not m:
+        return float("nan"), float("nan")
+    lat = float(f"{m[2]}.{m[3]}") * (-1 if m[1] == "m" else 1)
+    lon = float(f"{m[5]}.{m[6]}") * (-1 if m[4] == "m" else 1)
+    return lat, lon
+
+
+def jalankan(fungsi, *args):
+    with warnings.catch_warnings(record=True) as tercatat:
+        warnings.simplefilter("always", PeringatanInput)
+        hasil = fungsi(*args)
+    pesan = [str(w.message) for w in tercatat if issubclass(w.category, PeringatanInput)]
+    return hasil, pesan
+
+
+def prakiraan_dari_fitur(model: StandaloneModelTitikPanas, fitur: pd.DataFrame) -> pd.DataFrame:
+    hasil = model.prediksi_tabel(fitur)
+    if TARGET in fitur and fitur[TARGET].notna().any():
+        hasil["aktual_titik_panas"] = fitur[TARGET].to_numpy()
+    urut = [k for k in ["target_week_start", "peringkat_prioritas"] if k in hasil]
+    return hasil.sort_values(urut).reset_index(drop=True)
+
+
+def format_tanggal_id(t: pd.Timestamp) -> str:
+    return f"{t.day} {BULAN_ID[t.month - 1]} {t.year}"
+
+
+def rentang_minggu(awal: pd.Timestamp) -> str:
+    akhir = awal + pd.Timedelta(days=6)
+    if (awal.year, awal.month) == (akhir.year, akhir.month):
+        return f"{awal.day}–{format_tanggal_id(akhir)}"
+    if awal.year == akhir.year:
+        return f"{awal.day} {BULAN_ID[awal.month - 1]} – {format_tanggal_id(akhir)}"
+    return f"{format_tanggal_id(awal)} – {format_tanggal_id(akhir)}"
+
+
+def format_angka(x: float) -> str:
+    return f"{x:,.0f}".replace(",", ".")
+
+
+def format_lokasi(lat: float, lon: float) -> str:
+    if pd.isna(lat) or pd.isna(lon):
+        return "-"
+    ns = "LS" if lat < 0 else "LU"
+    ew = "BB" if lon < 0 else "BT"
+    return f"{abs(lat):.2f}° {ns}, {abs(lon):.2f}° {ew}".replace(".", ",")
+
+
+def catatan_grid(baris) -> str:
+    isi = []
+    if baris.get("grid_waspada_hujan", False):
+        isi.append("Kering")
+    if baris.get("data_tidak_lengkap", False):
+        isi.append("Data tidak lengkap")
+    return ", ".join(isi)
+
+
+def pil_kpi(judul: str, nilai: str, catatan_kecil: str = "", lebar: bool = False) -> str:
+    catatan_html = f'<div class="kpi-note">{html.escape(catatan_kecil)}</div>' if catatan_kecil else ""
+    kelas = "kpi-pill kpi-wide" if lebar else "kpi-pill"
+    return (
+        f'<div class="{kelas}"><div class="kpi-title">{html.escape(judul)}</div>'
+        f'<div class="kpi-value">{html.escape(nilai)}</div>{catatan_html}</div>'
+    )
+
+
+def json_aman(rekaman: list[dict]) -> str:
+    return json.dumps(rekaman, ensure_ascii=False).replace("<", "\\u003c")
+
 
 df_raw, df_cuaca_raw = load_data()
 
 # ---------------------------------------------------------
-# 4. FILTER TAHUN GLOBAL (DI ATAS PEMILIHAN SLIDE) & NAVIGASI SLIDE
+# 5. NAVIGASI SLIDE (3 SLIDE) & FILTER TAHUN GLOBAL
 # ---------------------------------------------------------
-tahun_tersedia = sorted(
-    set(df_raw["tahun"].dropna().unique()).union(set(df_cuaca_raw["tahun"].dropna().unique()))
-)
-
-with st.container(border=True):
-    col_filter_label, col_filter_slider = st.columns([1.2, 3.8], vertical_alignment="center")
-    with col_filter_label:
-        st.markdown('<div class="section-header" style="text-align:left;margin-bottom:0;">Filter Tahun Global</div>', unsafe_allow_html=True)
-    with col_filter_slider:
-        if len(tahun_tersedia) > 1:
-            rentang_tahun = st.select_slider(
-                "Pilih Rentang Tahun Global",
-                options=tahun_tersedia,
-                value=(min(tahun_tersedia), max(tahun_tersedia)),
-                label_visibility="collapsed"
-            )
-            tahun_min, tahun_max = rentang_tahun[0], rentang_tahun[1]
-        elif len(tahun_tersedia) == 1:
-            tahun_min = tahun_max = tahun_tersedia[0]
-            st.markdown(f"<div style='font-weight:700;'>Tahun Aktif: {tahun_min}</div>", unsafe_allow_html=True)
-        else:
-            tahun_min = tahun_max = None
-            st.markdown("<div style='font-weight:700;'>Tahun tidak tersedia</div>", unsafe_allow_html=True)
-
-if tahun_min is not None and tahun_max is not None:
-    df_year = df_raw[(df_raw["tahun"] >= tahun_min) & (df_raw["tahun"] <= tahun_max)].copy()
-    df_cuaca_year = df_cuaca_raw[(df_cuaca_raw["tahun"] >= tahun_min) & (df_cuaca_raw["tahun"] <= tahun_max)].copy()
-else:
-    df_year = df_raw.copy()
-    df_cuaca_year = df_cuaca_raw.copy()
-
 slide_aktif = st.radio(
     "Navigasi Slide",
     options=[
         "Slide 1: Overview, Confidence & Tren Waktu",
-        "Slide 2: Analisis Spasial, Cuaca & Korelasi Prediktif"
+        "Slide 2: Analisis Spasial, Cuaca & Korelasi Prediktif",
+        "Slide 3: Prakiraan & Simulasi Prediksi Titik Panas (XGBoost)"
     ],
     horizontal=True,
     label_visibility="collapsed"
 )
 
-GLOBAL_MAX_CONF = int(df_year.groupby("Confidence").size().max()) if not df_year.empty else 10
+if not slide_aktif.startswith("Slide 3"):
+    tahun_tersedia = sorted(
+        set(df_raw["tahun"].dropna().unique()).union(set(df_cuaca_raw["tahun"].dropna().unique()))
+    )
+    with st.container(border=True):
+        col_filter_label, col_filter_slider = st.columns([1.2, 3.8], vertical_alignment="center")
+        with col_filter_label:
+            st.markdown('<div class="section-header" style="text-align:left;margin-bottom:0;">Filter Tahun Global</div>', unsafe_allow_html=True)
+        with col_filter_slider:
+            if len(tahun_tersedia) > 1:
+                rentang_tahun = st.select_slider(
+                    "Pilih Rentang Tahun Global",
+                    options=tahun_tersedia,
+                    value=(min(tahun_tersedia), max(tahun_tersedia)),
+                    label_visibility="collapsed"
+                )
+                tahun_min, tahun_max = rentang_tahun[0], rentang_tahun[1]
+            elif len(tahun_tersedia) == 1:
+                tahun_min = tahun_max = tahun_tersedia[0]
+                st.markdown(f"<div style='font-weight:700;'>Tahun Aktif: {tahun_min}</div>", unsafe_allow_html=True)
+            else:
+                tahun_min = tahun_max = None
+                st.markdown("<div style='font-weight:700;'>Tahun tidak tersedia</div>", unsafe_allow_html=True)
 
-CONFIDENCE_COLORS = {
-    "Low": "#F4A261",
-    "Medium": "#E76F51",
-    "High": "#B5171E"
-}
+    if tahun_min is not None and tahun_max is not None:
+        df_year = df_raw[(df_raw["tahun"] >= tahun_min) & (df_raw["tahun"] <= tahun_max)].copy()
+        df_cuaca_year = df_cuaca_raw[(df_cuaca_raw["tahun"] >= tahun_min) & (df_cuaca_raw["tahun"] <= tahun_max)].copy()
+    else:
+        df_year = df_raw.copy()
+        df_cuaca_year = df_cuaca_raw.copy()
+
+    GLOBAL_MAX_CONF = int(df_year.groupby("Confidence").size().max()) if not df_year.empty else 10
+
 
 # ---------------------------------------------------------
-# 5. FUNGSI RENDER D3.JS CHARTS (SLIDE 1 & SLIDE 2)
+# 6. FUNGSI RENDER D3.JS CHARTS (SLIDE 1, SLIDE 2 & SLIDE 3)
 # ---------------------------------------------------------
-
 def render_d3_confidence(data_json, y_max_const):
     html_code = f"""
     <!DOCTYPE html>
@@ -1168,8 +1579,109 @@ def render_d3_rain_analysis(scatter_json, prob_json, x_label, x_unit):
     st.iframe(html_code, height=248)
 
 
+def render_d3_peta_prioritas(prioritas_json: str, konteks_json: str, tinggi: int = 380) -> None:
+    html_code = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <script src="https://d3js.org/d3.v7.min.js"></script>
+        <style>
+            html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; font-family: sans-serif; background: transparent; overflow: hidden; }}
+            #map-box {{ width: 100%; height: {tinggi}px; }}
+            .tooltip {{
+                position: absolute; background: rgba(44,44,44,0.95); color: #fff;
+                padding: 7px 10px; border-radius: 6px; font-size: 11px; line-height: 1.45;
+                pointer-events: none; opacity: 0; z-index: 20;
+            }}
+        </style>
+    </head>
+    <body>
+        <div id="map-box" role="img" aria-label="Peta lokasi grid prioritas."></div>
+        <div class="tooltip" id="tooltip"></div>
+        <script>
+            const prioritas = {prioritas_json};
+            const konteks = {konteks_json};
+            const fmt = v => Math.round(v).toLocaleString("id-ID");
+
+            function draw() {{
+                const container = document.getElementById("map-box");
+                const width = Math.max(container.getBoundingClientRect().width, 280);
+                const height = {tinggi};
+                const margin = {{top: 34, right: 15, bottom: 25, left: 42}};
+
+                d3.select("#map-box").selectAll("*").remove();
+                const svg = d3.select("#map-box").append("svg").attr("width", width).attr("height", height);
+                const tooltip = d3.select("#tooltip");
+
+                const semua = konteks.concat(prioritas);
+                if (semua.length === 0) return;
+
+                const x = d3.scaleLinear().domain([d3.min(semua, d => d.lon) - 1.5, d3.max(semua, d => d.lon) + 1.5])
+                    .range([margin.left, width - margin.right]);
+                const y = d3.scaleLinear().domain([d3.min(semua, d => d.lat) - 1.2, d3.max(semua, d => d.lat) + 1.2])
+                    .range([height - margin.bottom, margin.top]);
+
+                svg.append("g").attr("transform", `translate(${{margin.left}},0)`)
+                    .call(d3.axisLeft(y).ticks(5).tickSize(-(width - margin.left - margin.right))
+                        .tickFormat(d => d < 0 ? `${{-d}}°LS` : (d > 0 ? `${{d}}°LU` : "0°")))
+                    .call(g => g.selectAll("line").attr("stroke", "{WARNA['grid']}").attr("stroke-dasharray", "3,3"))
+                    .selectAll("text").style("font-size", "9.5px").style("fill", "#666");
+                svg.append("g").attr("transform", `translate(0,${{height - margin.bottom}})`)
+                    .call(d3.axisBottom(x).ticks(6).tickFormat(d => d.toFixed(0) + "°BT"))
+                    .selectAll("text").style("font-size", "9.5px").style("fill", "#666");
+                svg.selectAll(".domain").attr("stroke", "#CCC");
+
+                svg.append("g").selectAll("circle").data(konteks).enter().append("circle")
+                    .attr("cx", d => x(d.lon)).attr("cy", d => y(d.lat)).attr("r", 1.8)
+                    .attr("fill", "{WARNA['konteks']}");
+
+                const maks = d3.max(prioritas, d => d.prakiraan) || 1;
+                const r = d3.scaleSqrt().domain([0, maks]).range([3.5, 15]);
+                const warna = d3.scaleLinear().domain([0, maks]).range(["{WARNA['rendah']}", "{WARNA['tinggi']}"]);
+
+                svg.append("g").selectAll("circle")
+                    .data(prioritas.slice().sort((a, b) => b.prakiraan - a.prakiraan))
+                    .enter().append("circle")
+                    .attr("cx", d => x(d.lon)).attr("cy", d => y(d.lat)).attr("r", d => r(d.prakiraan))
+                    .attr("fill", d => warna(d.prakiraan)).attr("fill-opacity", 0.9)
+                    .attr("stroke", "{WARNA['garis']}").attr("stroke-width", 0.8)
+                    .on("mouseover", function(event, d) {{
+                        d3.select(this).attr("stroke-width", 2);
+                        const aktual = d.aktual === null ? "" : `<br/>Aktual: ${{fmt(d.aktual)}}`;
+                        tooltip.style("opacity", 1)
+                            .html(`<strong>Peringkat ${{d.peringkat}}</strong><br/>${{d.lokasi}}<br/>Prakiraan: ${{fmt(d.prakiraan)}}${{aktual}}<br/>Hujan 4 mgg: ${{fmt(d.hujan)}} mm`)
+                            .style("left", Math.min(event.pageX + 10, width - 175) + "px")
+                            .style("top", Math.max(5, event.pageY - 60) + "px");
+                    }})
+                    .on("mouseout", function() {{
+                        d3.select(this).attr("stroke-width", 0.8);
+                        tooltip.style("opacity", 0);
+                    }});
+
+                const legenda = svg.append("g").attr("transform", `translate(${{margin.left + 4}},14)`);
+                const contoh = [maks * 0.1, maks * 0.5, maks];
+                let posisi = 0;
+                contoh.forEach(v => {{
+                    legenda.append("circle").attr("cx", posisi + r(v)).attr("cy", 0).attr("r", r(v) * 0.6)
+                        .attr("fill", warna(v)).attr("stroke", "{WARNA['garis']}").attr("stroke-width", 0.8);
+                    legenda.append("text").attr("x", posisi + r(v) * 1.8 + 3).attr("y", 3.5)
+                        .style("font-size", "10.5px").style("font-weight", "600").style("fill", "{WARNA['garis']}").text(fmt(v));
+                    posisi += r(v) * 1.8 + 34;
+                }});
+                legenda.append("text").attr("x", posisi + 4).attr("y", 3.5)
+                    .style("font-size", "10.5px").style("fill", "#666").text("prakiraan · abu-abu: grid lain");
+            }}
+            draw();
+            new ResizeObserver(draw).observe(document.getElementById("map-box"));
+        </script>
+    </body>
+    </html>
+    """
+    st.iframe(html_code, height=tinggi + 4, tab_index=-1)
+
+
 # =========================================================
-# 6. HALAMAN 1 (SLIDE 1): OVERVIEW, CONFIDENCE & TREN WAKTU
+# 7. HALAMAN 1 (SLIDE 1): OVERVIEW, CONFIDENCE & TREN WAKTU
 # =========================================================
 if slide_aktif.startswith("Slide 1"):
     df_filtered = df_year.copy()
@@ -1254,10 +1766,14 @@ if slide_aktif.startswith("Slide 1"):
             cb_low = st.checkbox("Low Confidence", value=False)
 
             active_metrics = []
-            if cb_total: active_metrics.append("Total Hotspot")
-            if cb_high: active_metrics.append("High Confidence")
-            if cb_med: active_metrics.append("Medium Confidence")
-            if cb_low: active_metrics.append("Low Confidence")
+            if cb_total:
+                active_metrics.append("Total Hotspot")
+            if cb_high:
+                active_metrics.append("High Confidence")
+            if cb_med:
+                active_metrics.append("Medium Confidence")
+            if cb_low:
+                active_metrics.append("Low Confidence")
 
     with col_bawah_kiri:
         with st.container(border=True, height=320):
@@ -1283,9 +1799,9 @@ if slide_aktif.startswith("Slide 1"):
 
 
 # =========================================================
-# 7. HALAMAN 2 (SLIDE 2): SPASIAL, RADAR, KORELASI 1 KOLOM & HUJAN
+# 8. HALAMAN 2 (SLIDE 2): SPASIAL, RADAR, KORELASI 1 KOLOM & HUJAN
 # =========================================================
-else:
+elif slide_aktif.startswith("Slide 2"):
     s2_top_kiri, s2_top_tengah, s2_top_kanan = st.columns([1.25, 1.35, 1.25], gap="medium")
 
     with s2_top_kiri:
@@ -1505,3 +2021,390 @@ else:
                 pilihan_relasi.split(" (")[0],
                 unit_x
             )
+
+
+# =========================================================
+# 9. HALAMAN 3 (SLIDE 3): PRAKIRAAN GRID & SIMULASI PREDIKSI XGBOOST
+# =========================================================
+else:
+    try:
+        model_titik_panas = muat_model_standalone()
+    except (OSError, ValueError, KeyError) as e:
+        st.error(f"Model gagal dimuat: {e}. Pastikan folder models/ berisi xgb_titik_panas.json dan model_card.json.")
+        st.stop()
+
+    mode_slide3 = st.radio(
+        "Mode Prakiraan Slide 3",
+        options=[
+            "Prakiraan Spasial Grid (Batch / Unggah CSV)",
+            "Simulasi Prediksi Interaktif (Skenario Grid Tunggal)"
+        ],
+        horizontal=True,
+        label_visibility="collapsed"
+    )
+
+    # -----------------------------------------------------
+    # MODE A: PRAKIRAAN SPASIAL GRID (BATCH / UNGGAH CSV)
+    # -----------------------------------------------------
+    if mode_slide3.startswith("Prakiraan Spasial"):
+        col_input, col_ringkas, col_peta = st.columns([1.05, 1.25, 2.3], gap="medium")
+
+        with col_input:
+            kartu_input = st.container(border=True, key="kartu_input")
+        with kartu_input:
+            st.markdown('<div class="section-header">Data Masukan</div>', unsafe_allow_html=True)
+            opsi_sumber = [SUMBER_FITUR, SUMBER_HARIAN]
+            if CONTOH_FITUR.exists():
+                opsi_sumber.insert(0, SUMBER_CONTOH)
+            sumber = st.radio("Sumber data", opsi_sumber)
+
+            if sumber == SUMBER_FITUR:
+                berkas_fitur = st.file_uploader("CSV fitur mingguan", type="csv")
+                st.caption("Satu baris per grid per minggu, dengan 18 kolom fitur model.")
+            elif sumber == SUMBER_HARIAN:
+                berkas_cuaca = st.file_uploader("CSV cuaca harian NASA POWER", type="csv")
+                berkas_deteksi = st.file_uploader("CSV deteksi titik panas SiPongi", type="csv")
+                minggu_fitur = st.date_input(
+                    "Minggu fitur (hari Senin)",
+                    value=None,
+                    help="Kosongkan untuk memakai minggu lengkap terakhir pada data."
+                )
+                st.caption("Butuh minimal 5 minggu data harian berturut-turut.")
+            top_n = st.slider("Grid prioritas ditampilkan", 10, 100, 20, step=10)
+
+        with col_ringkas:
+            kartu_ringkas = st.container(border=True, key="kartu_ringkas")
+        with col_peta:
+            kartu_peta = st.container(border=True, key="kartu_peta")
+
+        try:
+            if sumber == SUMBER_CONTOH:
+                hasil, peringatan = jalankan(prakiraan_dari_fitur, model_titik_panas, baca_csv(CONTOH_FITUR))
+            elif sumber == SUMBER_FITUR:
+                if berkas_fitur is None:
+                    with kartu_peta:
+                        st.info("Unggah CSV fitur mingguan di kartu Data Masukan. Kolom fitur yang dibutuhkan:")
+                        st.code(", ".join(FITUR), language=None)
+                    st.stop()
+                hasil, peringatan = jalankan(prakiraan_dari_fitur, model_titik_panas, baca_csv(berkas_fitur))
+            else:
+                if berkas_cuaca is None or berkas_deteksi is None:
+                    with kartu_peta:
+                        st.info("Unggah dua berkas di kartu Data Masukan: cuaca harian NASA POWER dan deteksi titik panas SiPongi.")
+                        st.markdown(
+                            f"**Kolom cuaca harian:** `{', '.join(KOLOM_CUACA_HARIAN)}`  \n"
+                            f"**Kolom deteksi:** `{', '.join(KOLOM_DETEKSI)}` (satu baris per deteksi)"
+                        )
+                    st.stop()
+                minggu = str(minggu_fitur) if minggu_fitur else None
+                hasil, peringatan = jalankan(
+                    prakiraan_dari_harian,
+                    model_titik_panas,
+                    baca_csv(berkas_cuaca),
+                    baca_csv(berkas_deteksi),
+                    minggu
+                )
+        except (pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError) as e:
+            with kartu_peta:
+                st.error(f"Berkas bukan CSV yang terbaca: {e}")
+            st.stop()
+        except (ValueError, TypeError, KeyError) as e:
+            with kartu_peta:
+                st.error(f"Data tidak bisa diprakirakan: {e}")
+            st.stop()
+
+        minggu_target = (
+            sorted(pd.to_datetime(hasil["target_week_start"]).dt.date.unique())
+            if "target_week_start" in hasil else []
+        )
+        if len(minggu_target) > 1:
+            with kartu_input:
+                pilih = st.selectbox(
+                    "Minggu target",
+                    minggu_target,
+                    index=len(minggu_target) - 1,
+                    format_func=lambda d: format_tanggal_id(pd.Timestamp(d))
+                )
+            hasil = hasil[pd.to_datetime(hasil["target_week_start"]).dt.date == pilih].reset_index(drop=True)
+            minggu_target = [pilih]
+
+        tabel = hasil.copy()
+        if "POWER_Grid_ID" in tabel:
+            lat_lon = tabel["POWER_Grid_ID"].map(koordinat)
+            tabel["lintang"] = [p[0] for p in lat_lon]
+            tabel["bujur"] = [p[1] for p in lat_lon]
+        else:
+            tabel["lintang"] = tabel["bujur"] = float("nan")
+        tabel["lokasi"] = [format_lokasi(a, b) for a, b in zip(tabel["lintang"], tabel["bujur"])]
+        atas = tabel.nsmallest(top_n, "peringkat_prioritas")
+        ada_aktual = "aktual_titik_panas" in hasil
+
+        with kartu_ringkas:
+            judul_ringkas = (
+                f"Minggu {rentang_minggu(pd.Timestamp(minggu_target[0]))}"
+                if minggu_target else "Ringkasan Prakiraan"
+            )
+            st.markdown(f'<div class="section-header">{html.escape(judul_ringkas)}</div>', unsafe_allow_html=True)
+            pil = [pil_kpi("Total Prakiraan", format_angka(hasil["prediksi_titik_panas"].sum()))]
+            if ada_aktual:
+                pil.append(pil_kpi("Total Aktual", format_angka(hasil["aktual_titik_panas"].sum())))
+            pil.append(pil_kpi(
+                "Grid Kering",
+                format_angka(hasil["grid_waspada_hujan"].sum()),
+                f"hujan 4 minggu ≤ {AMBANG_HUJAN_WASPADA_MM:.0f} mm"
+            ))
+            n_kurang = int(hasil["data_tidak_lengkap"].sum())
+            pil.append(pil_kpi(
+                "Data Tidak Lengkap",
+                format_angka(n_kurang),
+                "data kosong ≥ 14 hari" if n_kurang else ""
+            ))
+            st.markdown(f'<div class="kpi-grid">{"".join(pil)}</div>', unsafe_allow_html=True)
+
+            for p in peringatan:
+                st.warning(p)
+
+        with kartu_peta:
+            st.markdown('<div class="section-header">Peta Prioritas</div>', unsafe_allow_html=True)
+            titik = atas.dropna(subset=["lintang", "bujur"])
+            if titik.empty:
+                st.info("Peta tidak tersedia: POWER_Grid_ID kosong atau tidak berformat LAT_…_LON_….")
+            else:
+                prioritas = [
+                    {
+                        "lat": float(b["lintang"]),
+                        "lon": float(b["bujur"]),
+                        "peringkat": int(b["peringkat_prioritas"]),
+                        "lokasi": b["lokasi"],
+                        "prakiraan": float(b["prediksi_titik_panas"]),
+                        "aktual": float(b["aktual_titik_panas"]) if ada_aktual else None,
+                        "hujan": float(b["hujan_4mgg_mm"])
+                    }
+                    for _, b in titik.iterrows()
+                ]
+                lain = tabel.drop(index=titik.index).dropna(subset=["lintang", "bujur"])
+                konteks = [{"lat": float(a), "lon": float(b)} for a, b in zip(lain["lintang"], lain["bujur"])]
+                render_d3_peta_prioritas(json_aman(prioritas), json_aman(konteks))
+
+        with st.container(border=True, key="kartu_tabel"):
+            st.markdown(f'<div class="section-header">{len(atas)} Grid Prioritas</div>', unsafe_allow_html=True)
+            tampil = atas.assign(
+                prakiraan=atas["prediksi_titik_panas"].round().astype("int64"),
+                catatan=atas.apply(catatan_grid, axis=1),
+            )
+            kolom_tabel = ["peringkat_prioritas", "lokasi", "prakiraan", "aktual_titik_panas", "hujan_4mgg_mm", "catatan"]
+            st.dataframe(
+                tampil[[k for k in kolom_tabel if k in tampil]],
+                hide_index=True,
+                width="stretch",
+                height=340,
+                column_config={
+                    "peringkat_prioritas": st.column_config.NumberColumn("Peringkat", format="%d"),
+                    "lokasi": st.column_config.TextColumn("Lokasi grid", help="Koordinat pusat grid. LS/LU = lintang selatan/utara, BT = bujur timur."),
+                    "prakiraan": st.column_config.NumberColumn("Prakiraan", format="%d", help="Titik panas yang diprakirakan pada minggu target."),
+                    "aktual_titik_panas": st.column_config.NumberColumn("Aktual", format="%d"),
+                    "hujan_4mgg_mm": st.column_config.NumberColumn("Hujan 4 mgg (mm)", format="%.0f"),
+                    "catatan": st.column_config.TextColumn("Catatan"),
+                },
+            )
+            st.download_button(
+                "Unduh semua prakiraan (CSV)",
+                tabel.drop(columns=["lokasi"]).to_csv(index=False).encode("utf-8"),
+                file_name=f"prakiraan_{minggu_target[0] if minggu_target else 'grid'}.csv",
+                mime="text/csv",
+            )
+
+        with kartu_input:
+            with st.expander("Info Model (models/model_card.json)"):
+                kartu_info = model_titik_panas.kartu
+                st.caption(
+                    f"Artefak: `{kartu_info.get('artefak', {}).get('berkas', 'models/xgb_titik_panas.json')}` · "
+                    f"sha256 `{str(kartu_info.get('artefak', {}).get('sha256', '-'))[:12]}…` · "
+                    f"{kartu_info.get('pelatihan', {}).get('jumlah_pohon', '-')} pohon"
+                )
+
+    # -----------------------------------------------------
+    # MODE B: SIMULASI PREDIKSI INTERAKTIF (18 FITUR SKEMA)
+    # -----------------------------------------------------
+    else:
+        urutan_fitur_model = model_titik_panas.fitur
+        if CONTOH_FITUR.exists():
+            df_sample_sim = baca_csv(CONTOH_FITUR)
+            baseline_vals = {
+                col: float(df_sample_sim[col].median()) if col in df_sample_sim.columns else 0.0
+                for col in urutan_fitur_model
+            }
+        else:
+            baseline_vals = {
+                "temperature_mean_week": 28.5,
+                "temperature_max_week": 33.0,
+                "temperature_min_week": 24.0,
+                "humidity_mean_week": 76.0,
+                "rainfall_sum_week": 10.0,
+                "wind_speed_mean_week": 2.2,
+                "solar_radiation_mean_week": 18.5,
+                "hotspot_count_week": 5.0,
+                "hotspot_lag_1w": 4.0,
+                "hotspot_lag_2w": 3.0,
+                "hotspot_lag_4w": 2.0,
+                "rainfall_sum_4w_including_current": 45.0,
+                "temperature_mean_4w_including_current": 28.3,
+                "humidity_mean_4w_including_current": 76.5,
+                "target_week_sin": -0.96,
+                "target_week_cos": -0.26,
+                "grid_latitude": -2.25,
+                "grid_longitude": 113.8,
+            }
+
+        sim_kiri, sim_kanan = st.columns([2.25, 1.15], gap="medium")
+
+        with sim_kiri:
+            with st.container(border=True):
+                st.markdown('<div class="section-header">Parameter Input Simulasi Grid (18 Fitur Skema XGBoost)</div>', unsafe_allow_html=True)
+
+                c_sim1, c_sim2, c_sim3 = st.columns(3, gap="medium")
+
+                with c_sim1:
+                    st.markdown("**1. Historis Hotspot (Lag)**")
+                    hs_curr = st.number_input(
+                        "Hotspot Minggu Ini (t)",
+                        min_value=0, max_value=5000,
+                        value=int(baseline_vals.get("hotspot_count_week", 5)), step=1
+                    )
+                    hs_lag1 = st.number_input(
+                        "Hotspot Lag 1 Minggu",
+                        min_value=0, max_value=5000,
+                        value=int(baseline_vals.get("hotspot_lag_1w", 4)), step=1
+                    )
+                    hs_lag2 = st.number_input(
+                        "Hotspot Lag 2 Minggu",
+                        min_value=0, max_value=5000,
+                        value=int(baseline_vals.get("hotspot_lag_2w", 3)), step=1
+                    )
+                    hs_lag4 = st.number_input(
+                        "Hotspot Lag 4 Minggu",
+                        min_value=0, max_value=5000,
+                        value=int(baseline_vals.get("hotspot_lag_4w", 2)), step=1
+                    )
+
+                with c_sim2:
+                    st.markdown("**2. Meteorologi & Curah Hujan**")
+                    hujan_4w = st.slider(
+                        "Akumulasi Hujan 4 Minggu (mm)",
+                        min_value=0.0, max_value=600.0,
+                        value=float(np.clip(baseline_vals.get("rainfall_sum_4w_including_current", 45.0), 0.0, 600.0)),
+                        step=1.0
+                    )
+                    hujan_curr = st.slider(
+                        "Curah Hujan Minggu Ini (mm)",
+                        min_value=0.0, max_value=250.0,
+                        value=float(np.clip(baseline_vals.get("rainfall_sum_week", 10.0), 0.0, 250.0)),
+                        step=0.5
+                    )
+                    rh_mean = st.slider(
+                        "Kelembaban Relatif (%)",
+                        min_value=30.0, max_value=100.0,
+                        value=float(np.clip(baseline_vals.get("humidity_mean_week", 76.0), 30.0, 100.0)),
+                        step=0.5
+                    )
+                    temp_mean = st.slider(
+                        "Suhu Rata-rata (°C)",
+                        min_value=20.0, max_value=40.0,
+                        value=float(np.clip(baseline_vals.get("temperature_mean_week", 28.5), 20.0, 40.0)),
+                        step=0.1
+                    )
+
+                with c_sim3:
+                    st.markdown("**3. Koordinat, Angin & Radiasi**")
+                    bulan_sim = st.selectbox(
+                        "Bulan Target Prakiraan",
+                        options=list(range(1, 13)),
+                        index=8,
+                        format_func=lambda m: BULAN_ID[m - 1]
+                    )
+                    lat_sim = st.number_input(
+                        "Grid Latitude (Lintang)",
+                        min_value=-11.0, max_value=6.0,
+                        value=float(np.clip(baseline_vals.get("grid_latitude", -2.25), -11.0, 6.0)),
+                        step=0.25
+                    )
+                    lon_sim = st.number_input(
+                        "Grid Longitude (Bujur)",
+                        min_value=95.0, max_value=141.0,
+                        value=float(np.clip(baseline_vals.get("grid_longitude", 113.8), 95.0, 141.0)),
+                        step=0.25
+                    )
+                    angin_sim = st.slider(
+                        "Kecepatan Angin (m/s)",
+                        min_value=0.0, max_value=15.0,
+                        value=float(np.clip(baseline_vals.get("wind_speed_mean_week", 2.2), 0.0, 15.0)),
+                        step=0.1
+                    )
+
+        minggu_iso_sim = (bulan_sim - 0.5) * (MINGGU_PER_TAHUN / 12.0)
+        sim_row = {
+            "temperature_mean_week": temp_mean,
+            "temperature_max_week": temp_mean + 4.5,
+            "temperature_min_week": temp_mean - 4.0,
+            "humidity_mean_week": rh_mean,
+            "rainfall_sum_week": hujan_curr,
+            "wind_speed_mean_week": angin_sim,
+            "solar_radiation_mean_week": float(baseline_vals.get("solar_radiation_mean_week", 18.5)),
+            "hotspot_count_week": int(hs_curr),
+            "hotspot_lag_1w": int(hs_lag1),
+            "hotspot_lag_2w": int(hs_lag2),
+            "hotspot_lag_4w": int(hs_lag4),
+            "rainfall_sum_4w_including_current": hujan_4w,
+            "temperature_mean_4w_including_current": temp_mean,
+            "humidity_mean_4w_including_current": rh_mean,
+            "target_week_sin": float(np.sin(2.0 * np.pi * minggu_iso_sim / MINGGU_PER_TAHUN)),
+            "target_week_cos": float(np.cos(2.0 * np.pi * minggu_iso_sim / MINGGU_PER_TAHUN)),
+            "grid_latitude": lat_sim,
+            "grid_longitude": lon_sim,
+        }
+
+        df_sim_input = pd.DataFrame([sim_row])
+        hasil_prediksi_sim = float(model_titik_panas.prediksi(df_sim_input)[0])
+
+        if hasil_prediksi_sim >= 15:
+            level_risiko = "TINGGI (Prioritas Utama)"
+            warna_risiko = WARNA["tinggi"]
+        elif hasil_prediksi_sim >= 5:
+            level_risiko = "SEDANG (Waspada)"
+            warna_risiko = WARNA["sedang"]
+        else:
+            level_risiko = "RENDAH (Normal)"
+            warna_risiko = WARNA["rendah"]
+
+        status_kering = "Waspada Kering" if hujan_4w <= AMBANG_HUJAN_WASPADA_MM else "Curah Hujan Cukup"
+
+        with sim_kanan:
+            with st.container(border=True):
+                st.markdown('<div class="section-header">Hasil Prediksi XGBoost (t+1)</div>', unsafe_allow_html=True)
+
+                st.markdown(f"""
+                <div class="pred-result-box">
+                    <div class="kpi-title">Prakiraan Titik Panas Minggu Depan</div>
+                    <div style="font-size: 2.35rem; font-weight: 900; color: {warna_risiko}; line-height: 1.15; margin: 4px 0;">
+                        {hasil_prediksi_sim:.1f} titik
+                    </div>
+                    <div style="font-size: 0.85rem; font-weight: 700; color: {warna_risiko};">
+                        Status: {level_risiko}
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+
+                st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
+
+                pil_sim = [
+                    pil_kpi("Status Kekeringan", status_kering, f"Hujan 4 mgg: {hujan_4w:.0f} mm"),
+                    pil_kpi("Koordinat Grid", format_lokasi(lat_sim, lon_sim), f"Target Bulan: {BULAN_ID[bulan_sim - 1]}"),
+                ]
+                st.markdown(f'<div class="kpi-grid">{"".join(pil_sim)}</div>', unsafe_allow_html=True)
+
+                with st.expander("Metadata Model (models/model_card.json)"):
+                    st.write(f"**Path Model:** `models/xgb_titik_panas.json`")
+                    st.write(f"**Path Model Card:** `models/model_card.json`")
+                    st.write(f"**Jumlah Fitur:** {len(urutan_fitur_model)} fitur")
+                    if "evaluasi" in model_titik_panas.kartu:
+                        st.json(model_titik_panas.kartu["evaluasi"])
