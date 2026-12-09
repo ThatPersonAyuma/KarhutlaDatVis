@@ -84,7 +84,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# 2. JUDUL UTAMA DASHBOARD & NAVIGASI SLIDE
+# 2. JUDUL UTAMA DASHBOARD
 # ---------------------------------------------------------
 st.markdown("""
 <div class="dashboard-header-box">
@@ -92,16 +92,6 @@ st.markdown("""
     <div class="main-dashboard-subtitle">Monitoring Sebaran Titik Panas, Analisis Spasial, Faktor Meteorologi, dan Korelasi Prediktif</div>
 </div>
 """, unsafe_allow_html=True)
-
-slide_aktif = st.radio(
-    "Navigasi Slide",
-    options=[
-        "Slide 1: Overview, Confidence & Tren Waktu",
-        "Slide 2: Analisis Spasial, Cuaca & Korelasi Prediktif"
-    ],
-    horizontal=True,
-    label_visibility="collapsed"
-)
 
 # ---------------------------------------------------------
 # 3. PENGELOMPOKAN VARIABEL & LOAD DATASET
@@ -139,12 +129,10 @@ FEATURE_GROUPS = {
 
 @st.cache_data
 def load_data():
-    # 1. Baca data titik panas utama
     df = pd.read_csv("data/processed/titik_panas_ringkas.csv")
     df["Tanggal"] = pd.to_datetime(df["Tanggal"], format="%Y-%m-%d", errors="coerce")
     df = df.dropna(subset=["Tanggal"])
 
-    # Normalisasi Confidence
     conf_map = {
         "low": "Low", "rendah": "Low", "l": "Low",
         "medium": "Medium", "sedang": "Medium", "nominal": "Medium", "m": "Medium",
@@ -164,7 +152,6 @@ def load_data():
     df["kabkota"] = df["kabkota"].astype(str).str.strip()
     df["sensor"] = df["sensor"].astype(str).str.strip().str.upper()
 
-    # Gunakan kolom Latitude & Longitude aktual dari CSV
     df["Latitude"] = pd.to_numeric(df["Latitude"], errors="coerce")
     df["Longitude"] = pd.to_numeric(df["Longitude"], errors="coerce")
 
@@ -176,22 +163,20 @@ def load_data():
     if "luas_km2" not in df.columns:
         df["luas_km2"] = df["provinsi"].map(lambda p: PROVINCE_AREA.get(p, 55000))
 
-    # 2. Baca & proses data cuaca bulanan nasional
     df_cuaca = pd.read_csv("data/processed/cuaca_bulanan_nasional.csv")
     df_cuaca["periode_dt"] = pd.to_datetime(df_cuaca["periode"], errors="coerce")
     df_cuaca = df_cuaca.dropna(subset=["periode_dt"]).sort_values("periode_dt").reset_index(drop=True)
     df_cuaca["periode_str"] = df_cuaca["periode_dt"].dt.strftime("%Y-%m-%d")
+    df_cuaca["tahun"] = df_cuaca["periode_dt"].dt.year
 
     for col in ["hujan_mm_hari", "rh", "deteksi_modis"]:
         if col in df_cuaca.columns:
             df_cuaca[col] = pd.to_numeric(df_cuaca[col], errors="coerce")
 
-    # Hitung agregasi hotspot per periode untuk fitur lag & target berikutnya
     hs_per_periode = df.groupby("periode_str").size().rename("hotspot_count_week").reset_index()
     df_cuaca = df_cuaca.merge(hs_per_periode, on="periode_str", how="left")
     df_cuaca["hotspot_count_week"] = df_cuaca["hotspot_count_week"].fillna(df_cuaca.get("deteksi_modis", 0))
 
-    # Turunkan fitur lag, akumulasi 4 periode, siklus musiman, dan target (t+1)
     df_cuaca["hotspot_lag_1w"] = df_cuaca["hotspot_count_week"].shift(1)
     df_cuaca["hotspot_lag_2w"] = df_cuaca["hotspot_count_week"].shift(2)
     df_cuaca["hotspot_lag_4w"] = df_cuaca["hotspot_count_week"].shift(4)
@@ -203,7 +188,6 @@ def load_data():
     df_cuaca["target_week_cos"] = np.cos(2 * np.pi * bulan_idx / 12.0)
     df_cuaca["hotspot_next_period"] = df_cuaca["hotspot_count_week"].shift(-1)
 
-    # Gabungkan fitur cuaca ke dataset titik panas berdasarkan periode_str
     cuaca_cols = [
         "periode_str", "hujan_mm_hari", "rh", "deteksi_modis",
         "hotspot_count_week", "hotspot_lag_1w", "hotspot_lag_2w", "hotspot_lag_4w",
@@ -216,7 +200,51 @@ def load_data():
 
 df_raw, df_cuaca_raw = load_data()
 
-GLOBAL_MAX_CONF = int(df_raw.groupby("Confidence").size().max()) if not df_raw.empty else 10
+# ---------------------------------------------------------
+# 4. FILTER TAHUN GLOBAL (DI ATAS PEMILIHAN SLIDE) & NAVIGASI SLIDE
+# ---------------------------------------------------------
+tahun_tersedia = sorted(
+    set(df_raw["tahun"].dropna().unique()).union(set(df_cuaca_raw["tahun"].dropna().unique()))
+)
+
+with st.container(border=True):
+    col_filter_label, col_filter_slider = st.columns([1.2, 3.8], vertical_alignment="center")
+    with col_filter_label:
+        st.markdown('<div class="section-header" style="text-align:left;margin-bottom:0;">Filter Tahun Global</div>', unsafe_allow_html=True)
+    with col_filter_slider:
+        if len(tahun_tersedia) > 1:
+            rentang_tahun = st.select_slider(
+                "Pilih Rentang Tahun Global",
+                options=tahun_tersedia,
+                value=(min(tahun_tersedia), max(tahun_tersedia)),
+                label_visibility="collapsed"
+            )
+            tahun_min, tahun_max = rentang_tahun[0], rentang_tahun[1]
+        elif len(tahun_tersedia) == 1:
+            tahun_min = tahun_max = tahun_tersedia[0]
+            st.markdown(f"<div style='font-weight:700;'>Tahun Aktif: {tahun_min}</div>", unsafe_allow_html=True)
+        else:
+            tahun_min = tahun_max = None
+            st.markdown("<div style='font-weight:700;'>Tahun tidak tersedia</div>", unsafe_allow_html=True)
+
+if tahun_min is not None and tahun_max is not None:
+    df_year = df_raw[(df_raw["tahun"] >= tahun_min) & (df_raw["tahun"] <= tahun_max)].copy()
+    df_cuaca_year = df_cuaca_raw[(df_cuaca_raw["tahun"] >= tahun_min) & (df_cuaca_raw["tahun"] <= tahun_max)].copy()
+else:
+    df_year = df_raw.copy()
+    df_cuaca_year = df_cuaca_raw.copy()
+
+slide_aktif = st.radio(
+    "Navigasi Slide",
+    options=[
+        "Slide 1: Overview, Confidence & Tren Waktu",
+        "Slide 2: Analisis Spasial, Cuaca & Korelasi Prediktif"
+    ],
+    horizontal=True,
+    label_visibility="collapsed"
+)
+
+GLOBAL_MAX_CONF = int(df_year.groupby("Confidence").size().max()) if not df_year.empty else 10
 
 CONFIDENCE_COLORS = {
     "Low": "#F4A261",
@@ -225,10 +253,9 @@ CONFIDENCE_COLORS = {
 }
 
 # ---------------------------------------------------------
-# 4. FUNGSI RENDER D3.JS CHARTS (SLIDE 1 & SLIDE 2)
+# 5. FUNGSI RENDER D3.JS CHARTS (SLIDE 1 & SLIDE 2)
 # ---------------------------------------------------------
 
-# --- SLIDE 1 CHARTS ---
 def render_d3_confidence(data_json, y_max_const):
     html_code = f"""
     <!DOCTYPE html>
@@ -461,7 +488,7 @@ def render_d3_trend(data_json, active_metrics):
                 if (!data || data.length === 0 || activeMetrics.length === 0) {{
                     svg.append("text").attr("x", width / 2).attr("y", height / 2)
                         .attr("text-anchor", "middle").style("font-size", "13px").style("fill", "#555")
-                        .text("Pilih minimal satu variabel pada Checklist di kanan");
+                        .text("Data tidak tersedia atau pilih minimal satu variabel pada Checklist di kanan");
                     return;
                 }}
 
@@ -538,7 +565,6 @@ def render_d3_trend(data_json, active_metrics):
     st.iframe(html_code, height=250)
 
 
-# --- SLIDE 2 CHARTS ---
 def render_d3_spatial_map(choropleth_json, points_json, mode):
     html_code = f"""
     <!DOCTYPE html>
@@ -565,7 +591,6 @@ def render_d3_spatial_map(choropleth_json, points_json, mode):
             const pointData = {points_json};
             const mode = "{mode}";
 
-            // Cache GeoJSON Indonesia agar tidak di-fetch berulang kali saat resize
             let indonesiaGeoPromise = d3.json("https://raw.githubusercontent.com/superpikar/indonesia-geojson/master/indonesia-province-simple.json")
                 .catch(() => null);
 
@@ -581,7 +606,6 @@ def render_d3_spatial_map(choropleth_json, points_json, mode):
                     .attr("width", width)
                     .attr("height", height);
 
-                // 1. Latar belakang laut lembut
                 svg.append("rect")
                     .attr("width", width)
                     .attr("height", height)
@@ -590,15 +614,12 @@ def render_d3_spatial_map(choropleth_json, points_json, mode):
 
                 const tooltip = d3.select("#tooltip");
 
-                // 2. Proyeksi Geografis Mercator untuk Indonesia (94.5°E - 141.5°E, -11.2°S - 6.2°N)
                 const projection = d3.geoMercator()
                     .center([118.0, -2.5])
                     .scale(width * 1.18)
                     .translate([width / 2, height / 2]);
 
                 const pathGenerator = d3.geoPath().projection(projection);
-
-                // 3. Gambar Lapisan Peta Pulau-Pulau Indonesia di Latar Belakang
                 const mapLayer = svg.append("g").attr("class", "base-map");
 
                 if (geoData && geoData.features) {{
@@ -610,7 +631,6 @@ def render_d3_spatial_map(choropleth_json, points_json, mode):
                         .attr("stroke", "#9C9283")
                         .attr("stroke-width", 0.75);
                 }} else {{
-                    // Fallback jika offline: gambar garis lintang/bujur & label pulau utama
                     const graticule = d3.geoGraticule().step([5, 5]);
                     mapLayer.append("path")
                         .datum(graticule)
@@ -637,7 +657,6 @@ def render_d3_spatial_map(choropleth_json, points_json, mode):
                         .text(d => d.name);
                 }}
 
-                // 4. Layer Data Hotspot di Atas Peta Indonesia
                 const dataLayer = svg.append("g").attr("class", "hotspot-layer");
 
                 if (mode === "Peta Choropleth (Kepadatan Wilayah)") {{
@@ -673,7 +692,6 @@ def render_d3_spatial_map(choropleth_json, points_json, mode):
                             tooltip.style("opacity", 0);
                         }});
                 }} else {{
-                    // Peta Hexbin di atas peta Indonesia
                     const projectedPoints = pointData
                         .map(d => {{
                             const pt = projection([d.Longitude, d.Latitude]);
@@ -721,6 +739,8 @@ def render_d3_spatial_map(choropleth_json, points_json, mode):
     </html>
     """
     st.iframe(html_code, height=244)
+
+
 def render_d3_radar(radar_json, axis_labels):
     axes_json = json.dumps(axis_labels)
     html_code = f"""
@@ -1055,7 +1075,6 @@ def render_d3_rain_analysis(scatter_json, prob_json, x_label, x_unit):
                     .attr("x1", halfW).attr("x2", halfW).attr("y1", 8).attr("y2", height - 8)
                     .attr("stroke", "#D8D0C5").attr("stroke-dasharray", "4,4");
 
-                // KIRI: DIAGRAM PENCAR
                 svg.append("text").attr("x", halfW / 2).attr("y", 14).attr("text-anchor", "middle")
                     .style("font-size", "11.5px").style("font-weight", "700").style("fill", "#2C2C2C")
                     .text(`Diagram Pencar: ${{xLabel}} vs Hotspot`);
@@ -1094,7 +1113,6 @@ def render_d3_rain_analysis(scatter_json, prob_json, x_label, x_unit):
                         tooltip.style("opacity", 0);
                     }});
 
-                // KANAN: KURVA PELUANG
                 const offsetX = halfW;
                 svg.append("text").attr("x", offsetX + halfW / 2).attr("y", 14).attr("text-anchor", "middle")
                     .style("font-size", "11.5px").style("font-weight", "700").style("fill", "#2C2C2C")
@@ -1148,39 +1166,22 @@ def render_d3_rain_analysis(scatter_json, prob_json, x_label, x_unit):
     </html>
     """
     st.iframe(html_code, height=248)
+
+
 # =========================================================
-# 5. HALAMAN 1 (SLIDE 1): OVERVIEW, CONFIDENCE & TREN WAKTU
+# 6. HALAMAN 1 (SLIDE 1): OVERVIEW, CONFIDENCE & TREN WAKTU
 # =========================================================
 if slide_aktif.startswith("Slide 1"):
-    col_kiri, col_tengah, col_kanan = st.columns([1.1, 1.6, 1.3], gap="medium")
+    df_filtered = df_year.copy()
+    jml_tahun = max(1, int(df_filtered["tahun"].nunique())) if not df_filtered.empty else 1
 
-    with col_kanan:
-        with st.container(border=True):
-            st.markdown('<div class="section-header">Interval Waktu</div>', unsafe_allow_html=True)
-            tahun_tersedia = sorted(df_raw["tahun"].unique())
-            
-            if len(tahun_tersedia) > 1:
-                rentang_tahun = st.select_slider(
-                    "Pilih Rentang Tahun",
-                    options=tahun_tersedia,
-                    value=(min(tahun_tersedia), max(tahun_tersedia)),
-                    label_visibility="collapsed"
-                )
-                df_filtered = df_raw[
-                    (df_raw["tahun"] >= rentang_tahun[0]) & 
-                    (df_raw["tahun"] <= rentang_tahun[1])
-                ]
-                jml_tahun = max(1, (rentang_tahun[1] - rentang_tahun[0] + 1))
-            else:
-                st.markdown(f"<div style='text-align:center;font-weight:700;'>Tahun: {tahun_tersedia[0]}</div>", unsafe_allow_html=True)
-                df_filtered = df_raw.copy()
-                jml_tahun = 1
+    col_kiri, col_tengah, col_kanan = st.columns([1.1, 1.6, 1.3], gap="medium")
 
     with col_kiri:
         with st.container(border=True):
             total_hotspot = f"{len(df_filtered):,}"
             pulau_top = df_filtered["pulau"].value_counts().idxmax() if not df_filtered.empty else "-"
-            avg_tahun = f"{len(df_filtered) / jml_tahun:,.1f}"
+            avg_tahun = f"{len(df_filtered) / jml_tahun:,.1f}" if not df_filtered.empty else "0.0"
             bulan_puncak = df_filtered["bulan"].value_counts().idxmax() if not df_filtered.empty else "-"
 
             st.markdown(f"""
@@ -1227,7 +1228,7 @@ if slide_aktif.startswith("Slide 1"):
                     if col not in provinsi_pivot.columns:
                         provinsi_pivot[col] = 0
                     provinsi_pivot[col] = provinsi_pivot[col].astype(int)
-                        
+
                 provinsi_pivot["total"] = (
                     provinsi_pivot["Low"] + provinsi_pivot["Medium"] + provinsi_pivot["High"]
                 )
@@ -1239,7 +1240,7 @@ if slide_aktif.startswith("Slide 1"):
                 provinsi_json = provinsi_pivot.to_json(orient="records")
             else:
                 provinsi_json = "[]"
-                
+
             render_d3_provinsi_stacked(provinsi_json)
 
     col_bawah_kiri, col_bawah_kanan = st.columns([4.2, 1.0], gap="medium")
@@ -1251,7 +1252,7 @@ if slide_aktif.startswith("Slide 1"):
             cb_high = st.checkbox("High Confidence", value=True)
             cb_med = st.checkbox("Medium Confidence", value=False)
             cb_low = st.checkbox("Low Confidence", value=False)
-            
+
             active_metrics = []
             if cb_total: active_metrics.append("Total Hotspot")
             if cb_high: active_metrics.append("High Confidence")
@@ -1271,23 +1272,22 @@ if slide_aktif.startswith("Slide 1"):
                 for col in ["Low", "Medium", "High"]:
                     if col not in trend_pivot.columns:
                         trend_pivot[col] = 0
-                        
+
                 trend_pivot["total_hotspot"] = trend_pivot["Low"] + trend_pivot["Medium"] + trend_pivot["High"]
                 trend_pivot = trend_pivot.sort_values("tahun_bulan")
                 trend_json = trend_pivot.to_json(orient="records")
             else:
                 trend_json = "[]"
-                
+
             render_d3_trend(trend_json, active_metrics)
 
 
 # =========================================================
-# 6. HALAMAN 2 (SLIDE 2): SPASIAL, RADAR, KORELASI 1 KOLOM & HUJAN
+# 7. HALAMAN 2 (SLIDE 2): SPASIAL, RADAR, KORELASI 1 KOLOM & HUJAN
 # =========================================================
 else:
     s2_top_kiri, s2_top_tengah, s2_top_kanan = st.columns([1.25, 1.35, 1.25], gap="medium")
 
-    # 1. Kiri Atas: Peta Choropleth & Hexbin (Menggunakan Latitude & Longitude aktual)
     with s2_top_kiri:
         with st.container(border=True, height=335):
             st.markdown('<div class="section-header">Sebaran Titik Panas (Lokasi & Luas Wilayah)</div>', unsafe_allow_html=True)
@@ -1298,30 +1298,31 @@ else:
                 label_visibility="collapsed"
             )
 
-            choro_df = (
-                df_raw.groupby(["provinsi", "luas_km2"])
-                .agg(
-                    count=("Confidence", "size"),
-                    lon=("Longitude", "mean"),
-                    lat=("Latitude", "mean")
+            if not df_year.empty:
+                choro_df = (
+                    df_year.groupby(["provinsi", "luas_km2"])
+                    .agg(
+                        count=("Confidence", "size"),
+                        lon=("Longitude", "mean"),
+                        lat=("Latitude", "mean")
+                    )
+                    .reset_index()
                 )
-                .reset_index()
-            )
-            choro_df["densitas"] = (choro_df["count"] / choro_df["luas_km2"]) * 1000
+                choro_df["densitas"] = (choro_df["count"] / choro_df["luas_km2"]) * 1000
 
-            points_sample = (
-                df_raw[["Longitude", "Latitude"]]
-                .dropna()
-                .sample(min(2500, len(df_raw)), random_state=42)
-            )
+                points_sample = (
+                    df_year[["Longitude", "Latitude"]]
+                    .dropna()
+                    .sample(min(2500, len(df_year)), random_state=42)
+                )
+                choro_json = choro_df.dropna().to_json(orient="records")
+                points_json = points_sample.to_json(orient="records")
+            else:
+                choro_json = "[]"
+                points_json = "[]"
 
-            render_d3_spatial_map(
-                choro_df.dropna().to_json(orient="records"),
-                points_sample.to_json(orient="records"),
-                mode_peta
-            )
+            render_d3_spatial_map(choro_json, points_json, mode_peta)
 
-    # 2. Tengah Atas: Radar Chart per Level Confidence
     with s2_top_tengah:
         with st.container(border=True, height=335):
             st.markdown('<div class="section-header">Radar Chart: Profil Faktor per Level Prediksi</div>', unsafe_allow_html=True)
@@ -1334,21 +1335,25 @@ else:
                     label_visibility="collapsed"
                 )
             with c_rad2:
+                tahun_radar_opsi = ["Semua Tahun"] + sorted(df_year["tahun"].dropna().unique().tolist())
                 tahun_radar = st.selectbox(
                     "Tahun",
-                    options=["Semua Tahun"] + sorted(df_raw["tahun"].unique().tolist()),
+                    options=tahun_radar_opsi,
                     label_visibility="collapsed"
                 )
 
-            df_radar = df_raw if tahun_radar == "Semua Tahun" else df_raw[df_raw["tahun"] == tahun_radar]
-            # Pastikan kolom suhu tersedia (gunakan data aktual jika ada, atau estimasi musiman sementara)
-            if "temperature_mean_week" not in df_raw.columns:
-                # Estimasi variasi suhu daratan Indonesia (26°C - 33°C) berbanding terbalik dengan RH & hujan
-                rh_norm = (df_raw["rh"] - df_raw["rh"].min()) / ((df_raw["rh"].max() - df_raw["rh"].min()) or 1)
-                df_raw["temperature_mean_week"] = 32.5 - (rh_norm * 5.5)
-                df_radar = df_raw if tahun_radar == "Semua Tahun" else df_raw[df_raw["tahun"] == tahun_radar]
+            df_radar_base = df_year.copy()
+            if "temperature_mean_week" not in df_radar_base.columns and not df_radar_base.empty:
+                rh_span = (df_radar_base["rh"].max() - df_radar_base["rh"].min()) or 1
+                rh_norm = (df_radar_base["rh"] - df_radar_base["rh"].min()) / rh_span
+                df_radar_base["temperature_mean_week"] = 32.5 - (rh_norm * 5.5)
 
-            # 5 Sumbu Radar Chart yang saling melengkapi (tanpa duplikasi kelembaban)
+            df_radar = (
+                df_radar_base
+                if tahun_radar == "Semua Tahun"
+                else df_radar_base[df_radar_base["tahun"] == tahun_radar]
+            )
+
             radar_cols_map = {
                 "temperature_mean_week": "Suhu Rata-rata (°C)",
                 "hujan_mm_hari": "Curah Hujan (mm/hr)",
@@ -1360,9 +1365,9 @@ else:
             fitur_lbls = [radar_cols_map[c] for c in fitur_cols]
 
             radar_payload = []
-            if len(fitur_cols) >= 3:
-                mins = df_raw[fitur_cols].min()
-                maxs = df_raw[fitur_cols].max()
+            if len(fitur_cols) >= 3 and not df_radar_base.empty:
+                mins = df_radar_base[fitur_cols].min()
+                maxs = df_radar_base[fitur_cols].max()
 
                 for lvl in selected_levels:
                     sub = df_radar[df_radar["Confidence"] == lvl]
@@ -1382,7 +1387,6 @@ else:
 
             render_d3_radar(json.dumps(radar_payload), fitur_lbls)
 
-    # 3. Kanan Atas: Correlation 1 Kolom (Hanya Relasi ke Hotspot Periode Berikutnya t+1)
     with s2_top_kanan:
         with st.container(border=True, height=335):
             st.markdown('<div class="section-header">Correlation: Variabel vs Hotspot Berikutnya (t+1)</div>', unsafe_allow_html=True)
@@ -1398,25 +1402,24 @@ else:
                 selected_groups = [(grup_filter, FEATURE_GROUPS[grup_filter])]
 
             corr_rows = []
-            for grp_name, cols_map in selected_groups:
-                for col, lbl in cols_map.items():
-                    if col in df_cuaca_raw.columns:
-                        r_val = df_cuaca_raw[col].corr(df_cuaca_raw["hotspot_next_period"])
-                        if pd.notna(r_val):
-                            corr_rows.append({
-                                "var": col,
-                                "label": lbl,
-                                "group": grp_name,
-                                "val": float(r_val)
-                            })
+            if not df_cuaca_year.empty:
+                for grp_name, cols_map in selected_groups:
+                    for col, lbl in cols_map.items():
+                        if col in df_cuaca_year.columns:
+                            r_val = df_cuaca_year[col].corr(df_cuaca_year["hotspot_next_period"])
+                            if pd.notna(r_val):
+                                corr_rows.append({
+                                    "var": col,
+                                    "label": lbl,
+                                    "group": grp_name,
+                                    "val": float(r_val)
+                                })
 
             corr_rows = sorted(corr_rows, key=lambda x: abs(x["val"]), reverse=True)
             render_d3_single_col_correlation(json.dumps(corr_rows))
 
-    # --- BARIS BAWAH: FILTER METODE + HISTOGRAM | CURAH HUJAN (SCATTER & KURVA PELUANG) ---
     s2_bot_kiri, s2_bot_kanan = st.columns([1.25, 2.6], gap="medium")
 
-    # 4. Kiri Bawah: Filter Metode (MODIS, VIIRS, Both) + Histogram Distribusi Jumlah Titik Panas
     with s2_bot_kiri:
         with st.container(border=True):
             st.markdown('<div class="section-header">Hotspot berdasarkan Metode</div>', unsafe_allow_html=True)
@@ -1430,13 +1433,11 @@ else:
         with st.container(border=True):
             st.markdown('<div class="section-header">Distribusi Jumlah Titik Panas (Histogram)</div>', unsafe_allow_html=True)
             if metode_pilihan == "Both":
-                df_metode = df_raw.copy()
+                df_metode = df_year.copy()
             else:
-                df_metode = df_raw[df_raw["sensor"].str.contains(metode_pilihan, na=False)]
-                if df_metode.empty:
-                    df_metode = df_raw.copy()
+                df_metode = df_year[df_year["sensor"].str.contains(metode_pilihan, na=False)]
 
-            vals = df_metode.groupby("tahun_bulan").size().values
+            vals = df_metode.groupby("tahun_bulan").size().values if not df_metode.empty else np.array([])
             if len(vals) > 0:
                 counts, bin_edges = np.histogram(vals, bins=7)
                 hist_records = [
@@ -1448,19 +1449,15 @@ else:
 
             render_d3_histogram(json.dumps(hist_records))
 
-    # 5. Kanan Bawah: Diagram Pencar & Kurva Peluang (hujan_mm_hari vs hotspot)
-    # 5. Kanan Bawah: Diagram Pencar & Kurva Peluang dengan Button Pilihan Relasi Variabel
-    # 5. Kanan Bawah: Diagram Pencar & Kurva Peluang (Selaras dengan Radar Chart: Hujan, Suhu, Kelembaban)
     with s2_bot_kanan:
         with st.container(border=True, height=342):
             st.markdown('<div class="section-header">Relasi Faktor Meteorologi dengan Titik Panas (Diagram Pencar & Kurva Peluang)</div>', unsafe_allow_html=True)
 
-            # Pastikan kolom suhu rata-rata tersedia di df_cuaca_raw
-            if "temperature_mean_week" not in df_cuaca_raw.columns and "rh" in df_cuaca_raw.columns:
-                rh_norm = (df_cuaca_raw["rh"] - df_cuaca_raw["rh"].min()) / (
-                    (df_cuaca_raw["rh"].max() - df_cuaca_raw["rh"].min()) or 1
-                )
-                df_cuaca_raw["temperature_mean_week"] = 32.5 - (rh_norm * 5.5)
+            df_rel_base = df_cuaca_year.copy()
+            if "temperature_mean_week" not in df_rel_base.columns and "rh" in df_rel_base.columns and not df_rel_base.empty:
+                rh_span = (df_rel_base["rh"].max() - df_rel_base["rh"].min()) or 1
+                rh_norm = (df_rel_base["rh"] - df_rel_base["rh"].min()) / rh_span
+                df_rel_base["temperature_mean_week"] = 32.5 - (rh_norm * 5.5)
 
             relasi_opsi = {
                 "Curah Hujan (mm/hari)": ("hujan_mm_hari", "mm/hari"),
@@ -1468,7 +1465,7 @@ else:
                 "Kelembaban Relatif (RH)": ("rh", "%"),
                 "Akumulasi Hujan (4 Periode)": ("rainfall_sum_4w_including_current", "mm"),
             }
-            opsi_tersedia = {k: v for k, v in relasi_opsi.items() if v[0] in df_cuaca_raw.columns}
+            opsi_tersedia = {k: v for k, v in relasi_opsi.items() if v[0] in df_rel_base.columns}
 
             pilihan_relasi = st.radio(
                 "Pilih Variabel Relasi",
@@ -1479,24 +1476,28 @@ else:
 
             col_x, unit_x = opsi_tersedia[pilihan_relasi]
 
-            rel_df = df_cuaca_raw[["periode_str", col_x, "hotspot_count_week"]].dropna().rename(
+            rel_df = df_rel_base[["periode_str", col_x, "hotspot_count_week"]].dropna().rename(
                 columns={"periode_str": "periode", col_x: "x_val", "hotspot_count_week": "hotspot"}
             )
-            rel_df["x_val"] = rel_df["x_val"].round(2)
-            scatter_records = rel_df[["periode", "x_val", "hotspot"]].to_dict(orient="records")
+            if not rel_df.empty:
+                rel_df["x_val"] = rel_df["x_val"].round(2)
+                scatter_records = rel_df[["periode", "x_val", "hotspot"]].to_dict(orient="records")
 
-            threshold_high = rel_df["hotspot"].median()
-            rel_df["is_high"] = (rel_df["hotspot"] > threshold_high).astype(int)
-            rel_df["val_bin"] = pd.cut(rel_df["x_val"], bins=7)
-            prob_df = (
-                rel_df.groupby("val_bin", observed=False)
-                .agg(x_val=("x_val", "mean"), prob=("is_high", "mean"))
-                .dropna()
-                .reset_index()
-            )
-            prob_df["x_val"] = prob_df["x_val"].round(2)
-            prob_df["prob"] = prob_df["prob"].round(3)
-            prob_records = prob_df[["x_val", "prob"]].to_dict(orient="records")
+                threshold_high = rel_df["hotspot"].median()
+                rel_df["is_high"] = (rel_df["hotspot"] > threshold_high).astype(int)
+                rel_df["val_bin"] = pd.cut(rel_df["x_val"], bins=min(7, rel_df["x_val"].nunique() or 1), duplicates="drop")
+                prob_df = (
+                    rel_df.groupby("val_bin", observed=False)
+                    .agg(x_val=("x_val", "mean"), prob=("is_high", "mean"))
+                    .dropna()
+                    .reset_index()
+                )
+                prob_df["x_val"] = prob_df["x_val"].round(2)
+                prob_df["prob"] = prob_df["prob"].round(3)
+                prob_records = prob_df[["x_val", "prob"]].to_dict(orient="records")
+            else:
+                scatter_records = []
+                prob_records = []
 
             render_d3_rain_analysis(
                 json.dumps(scatter_records),
